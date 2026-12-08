@@ -58,6 +58,7 @@ jobs:
       - run: pnpm format:check
       - run: pnpm --filter web lint
       - run: pnpm --filter web typecheck
+      - run: pnpm --filter web test
       - run: pnpm --filter web build
         env:
           # Better Auth refuses to build without a secret. A fixed, public value is fine
