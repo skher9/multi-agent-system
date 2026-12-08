@@ -520,55 +520,6 @@
         }
       }
     },
-    "/realtime/test": {
-      "post": {
-        "tags": [
-          "realtime"
-        ],
-        "summary": "Send Test Event",
-        "operationId": "send_test_event_realtime_test_post",
-        "parameters": [
-          {
-            "name": "authorization",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TestEventSent"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/recordings/{token}/{name}": {
       "get": {
         "tags": [
@@ -1667,30 +1618,6 @@
           "status"
         ],
         "title": "ServiceStatus"
-      },
-      "TestEventSent": {
-        "properties": {
-          "channel": {
-            "type": "string",
-            "title": "Channel"
-          },
-          "event": {
-            "type": "string",
-            "title": "Event"
-          },
-          "sent_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Sent At"
-          }
-        },
-        "type": "object",
-        "required": [
-          "channel",
-          "event",
-          "sent_at"
-        ],
-        "title": "TestEventSent"
       },
       "TicketStarted": {
         "properties": {

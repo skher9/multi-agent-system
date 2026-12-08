@@ -183,23 +183,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/realtime/test": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Send Test Event */
-        post: operations["send_test_event_realtime_test_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/recordings/{token}/{name}": {
         parameters: {
             query?: never;
@@ -581,18 +564,6 @@ export interface components {
             /** Detail */
             detail?: string | null;
         };
-        /** TestEventSent */
-        TestEventSent: {
-            /** Channel */
-            channel: string;
-            /** Event */
-            event: string;
-            /**
-             * Sent At
-             * Format: date-time
-             */
-            sent_at: string;
-        };
         /** TicketStarted */
         TicketStarted: {
             /** Job Id */
@@ -931,37 +902,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectLinks"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    send_test_event_realtime_test_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TestEventSent"];
                 };
             };
             /** @description Validation Error */

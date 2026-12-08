@@ -114,7 +114,7 @@ again.
 | Agents       | Python 3.12, LangGraph, OpenRouter (DeepSeek V4.1 Flash, V4 Pro)                      |
 | API, workers | FastAPI, Celery, Redis                                                                |
 | Data         | Postgres on Neon, SQLAlchemy + Alembic, Cloudflare R2 for code graphs and test videos |
-| Website      | Next.js 16, React 19, Tailwind CSS v4, Better Auth, Pusher for live events            |
+| Website      | Next.js 16, React 19, Tailwind CSS v4, Better Auth                                    |
 | Testing      | pytest (412 tests), Playwright, a golden-ticket eval set, a 9-ticket benchmark        |
 | Hosting      | Vercel (website), Railway (API, workers), E2B (sandboxes)                             |
 | Integrations | Jira, GitHub                                                                          |
