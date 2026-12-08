@@ -34,6 +34,9 @@ def main() -> None:
     parser.add_argument("round")
     parser.add_argument("ticket", help="ticket id from tickets.json, e.g. like-button")
     parser.add_argument("--out", type=Path, default=OUT)
+    parser.add_argument(
+        "--show-as", default="DEMO-1", help="the ticket key visitors see (not BENCH-4)"
+    )
     args = parser.parse_args()
 
     result = json.loads((WORK / "rounds" / args.round / "result.json").read_text())
@@ -63,7 +66,9 @@ def main() -> None:
         ]
         title = feature.title.removeprefix(f"{key}: ")
     replay = {"ticket": key, "title": title, "prUrl": None, "events": latest_run(events)}
-    args.out.write_text(json.dumps(replay, indent=1, ensure_ascii=False) + "\n")
+    # The benchmark's internal key means nothing to visitors; it appears in a few step texts
+    text = json.dumps(replay, indent=1, ensure_ascii=False).replace(key, args.show_as)
+    args.out.write_text(text + "\n")
     print(f"{len(replay['events'])} events -> {args.out}")
 
 

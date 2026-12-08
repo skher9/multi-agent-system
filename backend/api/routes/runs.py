@@ -153,7 +153,7 @@ def free_run(factory: sessionmaker[Session], user_id: int, user: User) -> Iterat
     if limited and not take_run(factory, user_id, free_runs):
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,
-            f"You've used your {free_runs} free runs. Watch the replay, or get in touch for more",
+            f"You've used your {free_runs} free runs. Watch the replay, or ask for more",
         )
     try:
         yield
