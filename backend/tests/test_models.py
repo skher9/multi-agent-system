@@ -54,6 +54,7 @@ def test_all_v1_tables_exist() -> None:
         "run_events",
         "repo_rules",
         "integrations",
+        "demo_runs",
     }
 
 

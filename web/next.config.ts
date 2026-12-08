@@ -54,6 +54,10 @@ const nextConfig: NextConfig = {
       },
     },
   },
+  // The old app home: "Dashboard" is now the public page; your runs live at /runs
+  async redirects() {
+    return [{ source: "/dashboard", destination: "/", permanent: false }];
+  },
   async headers() {
     return [{ source: "/(.*)", headers: securityHeaders }];
   },

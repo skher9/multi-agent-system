@@ -31,7 +31,7 @@ function Done({ project }: { project: OwnProjectState }) {
         You&apos;re set up. Start a run on{" "}
         <span className="font-mono text-xs">{project.github?.repo}</span> from the dashboard.
       </p>
-      <ButtonLink href="/dashboard" size="sm" className="ml-auto">
+      <ButtonLink href="/runs" size="sm" className="ml-auto">
         Go to the dashboard
       </ButtonLink>
     </div>

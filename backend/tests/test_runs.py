@@ -1,7 +1,7 @@
 """POST /runs, the run_ticket task, and open_pipeline's settings check. No real queue or network."""
 
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from types import SimpleNamespace
 from typing import Any
 
@@ -24,9 +24,12 @@ def no_credit_check(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """Starting a run without a database: every account has runs left."""
     import api.routes.runs as runs
 
-    monkeypatch.setattr(runs, "session_factory", lambda: None)
+    monkeypatch.setattr(runs, "session_factory", lambda: nullcontext)
     monkeypatch.setattr(runs, "ensure_user", lambda factory, auth_id, email: 1)
     monkeypatch.setattr(runs, "take_run", lambda factory, user_id, free_runs: True)
+    monkeypatch.setattr(runs, "record_demo_run", lambda factory, user_id, ticket: None)
+    monkeypatch.setattr(runs, "_visible", lambda session, user_id, project_id: (1, True))
+    monkeypatch.setattr(runs, "started_demo_run", lambda session, user_id, ticket: True)
     yield
 
 
@@ -63,6 +66,7 @@ def test_start_run_rejects_non_figma_links(monkeypatch: pytest.MonkeyPatch, url:
     assert client.post("/runs", json={"ticket": "KAN-4", "figma_url": url}).status_code == 422
 
 
+@pytest.mark.usefixtures("no_credit_check")
 def test_plan_decision_queues_the_answer(monkeypatch: pytest.MonkeyPatch) -> None:
     sent: list[tuple[str, list[Any]]] = []
     monkeypatch.setattr(

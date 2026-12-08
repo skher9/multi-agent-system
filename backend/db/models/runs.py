@@ -90,3 +90,14 @@ class RunEvent(IdMixin, TimestampMixin, Base):
     )
     kind: Mapped[str] = mapped_column(String(32))  # an EventKind
     data: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, server_default="{}")
+
+
+class DemoRun(IdMixin, TimestampMixin, Base):
+    """Who started a run on the shared demo project. Demo tickets belong to the demo, not
+    to a person, so this is how each account sees only the demo runs it started."""
+
+    __tablename__ = "demo_runs"
+    __table_args__ = (Index("ix_demo_runs_user_id_ticket", "user_id", "ticket"),)
+
+    user_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="CASCADE"))
+    ticket: Mapped[str] = mapped_column(String(32))  # Jira key, e.g. KAN-12

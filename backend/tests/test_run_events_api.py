@@ -13,8 +13,10 @@ from api.db import session_factory
 from api.main import app
 from db.models import EventKind, User
 from db.session import make_session_factory
+from orchestrator.projects import ensure_user, record_demo_run
 from orchestrator.records import ensure_feature, ensure_project, record_event
 from services.workspace import github_remote
+from tests.conftest import TEST_USER
 
 test_db_url = get_settings().database_url_test
 pytestmark = pytest.mark.skipif(test_db_url is None, reason="DATABASE_URL_TEST not set")
@@ -34,13 +36,14 @@ def factory() -> Iterator[sessionmaker[Session]]:
 def ticket(
     factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[tuple[str, int]]:
-    """A ticket on the demo project (any user may see its runs)."""
+    """A ticket on the demo project that the test user started."""
     email = f"events-test-{uuid.uuid4().hex}@example.com"
     repo = f"o/r-{uuid.uuid4().hex[:8]}"
     monkeypatch.setattr(get_settings(), "agent_owner_email", email)
     monkeypatch.setattr(get_settings(), "agent_repo", repo)
     project = ensure_project(factory, owner_email=email, name="pg", repo_url=github_remote(repo))
     key = f"EVT-{uuid.uuid4().int % 10**6}"
+    record_demo_run(factory, ensure_user(factory, TEST_USER.id, TEST_USER.email), key)
     yield key, ensure_feature(factory, project, key)
     with factory.begin() as session:
         session.delete(session.scalars(select(User).where(User.email == email)).one())
@@ -77,10 +80,13 @@ def test_recent_runs_lists_the_ticket_with_its_pr(
 ) -> None:
     key, feature_id = ticket
     url = "https://github.com/o/r/pull/3"
+    record_event(factory, feature_id, EventKind.NODE_STARTED, {"node": "open_pr"})
     record_event(factory, feature_id, EventKind.NODE_FINISHED, {"node": "open_pr", "pr_url": url})
+    record_event(factory, feature_id, EventKind.NODE_STARTED, {"node": "review"})
     runs = client.get("/runs").json()
     mine = next(r for r in runs if r["ticket"] == key)
     assert mine["pr_url"] == url
+    assert mine["node"] == "review"  # the box it last entered, for the stage pips
     assert "cost_inr" not in mine  # spend stays internal
 
 
@@ -101,3 +107,35 @@ def test_timeline_links_to_ticket_repo_and_branch(
     after = client.get(f"/runs/{key}/events").json()
     assert after["branch_url"] == f"https://github.com/{repo}/tree/agent/{key}"
     assert after["demo"] is True
+
+
+def test_someone_elses_demo_run_is_invisible(
+    ticket: tuple[str, int], factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    from api.auth import User as WebUser
+    from api.auth import current_user
+    from workers.celery_app import celery_app
+
+    key, feature_id = ticket
+    record_event(factory, feature_id, EventKind.NODE_STARTED, {"node": "fetch_ticket"})
+    stranger = WebUser(id=f"auth-{uuid.uuid4().hex}", email=f"s-{uuid.uuid4().hex}@x.com", name="S")
+    app.dependency_overrides[current_user] = lambda: stranger
+    try:
+        assert key not in [r["ticket"] for r in client.get("/runs").json()]
+        assert client.get(f"/runs/{key}/events").status_code == 404
+        decision = {"decision": "reject", "feedback": ""}
+        monkeypatch.setattr(celery_app, "send_task", lambda *a, **k: pytest.fail("queued"))
+        assert client.post(f"/runs/{key}/plan-decision", json=decision).status_code == 404
+
+        owner = WebUser(id=stranger.id, email=get_settings().agent_owner_email or "", name="O")
+        app.dependency_overrides[current_user] = lambda: owner  # the owner sees every demo run
+        assert key in [r["ticket"] for r in client.get("/runs").json()]
+        monkeypatch.setattr(celery_app, "send_task", lambda *a, **k: SimpleNamespace(id="j"))
+        assert client.post(f"/runs/{key}/plan-decision", json=decision).status_code == 202
+    finally:
+        app.dependency_overrides[current_user] = lambda: TEST_USER
+        with factory.begin() as session:
+            for row in session.scalars(select(User).where(User.auth_user_id == stranger.id)):
+                session.delete(row)

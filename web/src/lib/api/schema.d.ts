@@ -230,7 +230,8 @@ export interface paths {
         };
         /**
          * Recent Runs
-         * @description The latest runs the user may see (the demo's and their own), newest first.
+         * @description The user's latest runs, newest first: their own projects', and the demo runs they
+         *     started.
          */
         get: operations["recent_runs_runs_get"];
         put?: never;
@@ -493,6 +494,8 @@ export interface components {
             status: string;
             /** Pr Url */
             pr_url: string | null;
+            /** Node */
+            node: string | null;
             /**
              * Started At
              * Format: date-time

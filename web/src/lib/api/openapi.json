@@ -705,7 +705,7 @@
           "runs"
         ],
         "summary": "Recent Runs",
-        "description": "The latest runs the user may see (the demo's and their own), newest first.",
+        "description": "The user's latest runs, newest first: their own projects', and the demo runs they\nstarted.",
         "operationId": "recent_runs_runs_get",
         "parameters": [
           {
@@ -1428,6 +1428,17 @@
             ],
             "title": "Pr Url"
           },
+          "node": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Node"
+          },
           "started_at": {
             "type": "string",
             "format": "date-time",
@@ -1447,6 +1458,7 @@
           "title",
           "status",
           "pr_url",
+          "node",
           "started_at",
           "updated_at"
         ],

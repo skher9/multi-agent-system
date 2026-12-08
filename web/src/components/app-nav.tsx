@@ -9,7 +9,7 @@ import { NavPill } from "@/components/ui/nav-pill";
 import { authClient } from "@/lib/auth-client";
 
 const LINKS = [
-  { href: "/dashboard", label: "Dashboard" },
+  { href: "/", label: "Dashboard" },
   { href: "/runs", label: "Runs" },
   { href: "/settings", label: "Settings" },
 ];
@@ -39,10 +39,10 @@ function AppNavBar() {
     <header className="sticky top-0 z-10 bg-canvas/90 backdrop-blur">
       <nav className="mx-auto flex max-w-6xl flex-wrap items-center gap-4 px-4 py-3">
         <span className="sm:hidden">
-          <Logo href="/dashboard" short />
+          <Logo href="/" short />
         </span>
         <span className="hidden sm:inline">
-          <Logo href="/dashboard" />
+          <Logo href="/" />
         </span>
         <ul className="flex flex-wrap gap-2">
           {LINKS.map((link) => (

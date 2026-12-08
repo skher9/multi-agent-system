@@ -1,4 +1,5 @@
-"""Shared test setup: API calls act as a logged-in user unless a test says otherwise.
+"""Shared test setup: API calls act as a logged-in user unless a test says otherwise, and
+nothing a test runs can reach the production database.
 
 Tests of the login check itself (test_auth.py) use the `real_auth` marker.
 """
@@ -8,6 +9,7 @@ from collections.abc import Iterator
 import pytest
 
 from api.auth import User, current_user
+from api.config import get_settings
 from api.main import app
 
 TEST_USER = User(id="user-1", email="test@example.com", name="Test User")
@@ -21,3 +23,11 @@ def logged_in(request: pytest.FixtureRequest) -> Iterator[None]:
     app.dependency_overrides[current_user] = lambda: TEST_USER
     yield
     app.dependency_overrides.pop(current_user, None)
+
+
+@pytest.fixture(autouse=True)
+def never_production(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Code that opens DATABASE_URL directly (not through the API's dependency) gets the
+    test branch instead: backend/.env's DATABASE_URL is production."""
+    settings = get_settings()
+    monkeypatch.setattr(settings, "database_url", settings.database_url_test)
