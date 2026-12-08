@@ -647,7 +647,7 @@
           "runs"
         ],
         "summary": "Start Run",
-        "description": "Queue a run. 202 = accepted, not finished. Each run uses one of the account's free\nruns (403 when none are left). On the user's own project, the ticket must be in their\nJira project, and their runs share a daily budget (429 past it). The budget is ours to\nknow: the message names a run limit, never an amount.",
+        "description": "Queue a run of an existing ticket. 202 = accepted, not finished. Each run uses one\nof the account's free runs (403 when none are left), and a ticket already running\ngets 409. On the user's own project, the ticket must be in their Jira project, and\ntheir runs share a daily budget (429 past it). On the demo, a ticket can be run only\nby the account that wrote it (POST /runs/new); the owner may run any.",
         "operationId": "start_run_runs_post",
         "parameters": [
           {
@@ -736,6 +736,66 @@
                     "$ref": "#/components/schemas/RunSummary"
                   },
                   "title": "Response Recent Runs Runs Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/runs/new": {
+      "post": {
+        "tags": [
+          "runs"
+        ],
+        "summary": "New Ticket Run",
+        "description": "Write a new ticket on the demo project and run it. The ticket, its run and its pull\nrequest are this account's alone. Uses one free run (403 when none are left).",
+        "operationId": "new_ticket_run_runs_new_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewTicketRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketStarted"
                 }
               }
             }
@@ -1212,6 +1272,40 @@
         ],
         "title": "LearnRequest"
       },
+      "NewTicketRequest": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 5,
+            "title": "Title"
+          },
+          "details": {
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 20,
+            "title": "Details"
+          },
+          "approve_plan": {
+            "type": "boolean",
+            "title": "Approve Plan",
+            "default": false
+          },
+          "figma_url": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Figma Url",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "details"
+        ],
+        "title": "NewTicketRequest",
+        "description": "A change to the demo app, described the way you'd write a ticket."
+      },
       "OwnProject": {
         "properties": {
           "available": {
@@ -1597,6 +1691,24 @@
           "sent_at"
         ],
         "title": "TestEventSent"
+      },
+      "TicketStarted": {
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "title": "Job Id"
+          },
+          "ticket": {
+            "type": "string",
+            "title": "Ticket"
+          }
+        },
+        "type": "object",
+        "required": [
+          "job_id",
+          "ticket"
+        ],
+        "title": "TicketStarted"
       },
       "ValidationError": {
         "properties": {

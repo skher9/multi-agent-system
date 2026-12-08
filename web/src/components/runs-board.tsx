@@ -190,7 +190,7 @@ function FirstRun() {
     <Card tone="butter" className="px-6 py-12 text-center">
       <h2 className="font-display text-3xl">Your team is ready.</h2>
       <p className="mx-auto mt-3 max-w-md text-muted">
-        Start a run with a ticket above. Not sure what to try?{" "}
+        Describe a change above and watch the agents build it. Not sure what to try?{" "}
         <Link href="/runs/sample" className="font-semibold text-ink underline underline-offset-4">
           Watch a real run
         </Link>{" "}

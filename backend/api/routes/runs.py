@@ -7,17 +7,19 @@ A run works on the demo project (project_id left out) or on the user's own proje
 Check on it with GET /jobs/{job_id}; its result is where the run ended (e.g. "blocked").
 """
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
-from pydantic import BaseModel, StringConstraints, field_validator
+from pydantic import AfterValidator, BaseModel, StringConstraints
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
 from api.auth import CurrentUser, User, current_user
-from api.config import get_settings
+from api.config import Settings, get_settings
 from api.db import SessionFactory, session_factory
 from api.routes.jobs import JobStarted
 from db.models import AgentRun, EventKind, Feature, LlmCall, Project, RunEvent, Task
@@ -33,8 +35,9 @@ from orchestrator.projects import (
     started_demo_run,
     visible_project_ids,
 )
+from orchestrator.records import is_running
 from services.figma import find_link
-from services.jira import TICKET_KEY
+from services.jira import TICKET_KEY, JiraClient, text_to_adf
 from workers.celery_app import celery_app
 
 # Logged-in website users only (api/auth.py)
@@ -47,51 +50,132 @@ TicketKey = Annotated[str, StringConstraints(pattern=f"^{TICKET_KEY.pattern}$")]
 ProjectId = Annotated[int | None, Query(ge=1)]
 
 
+def _a_figma_link(value: str) -> str:
+    link = find_link(value)
+    if value and (link is None or link.url != value):
+        raise ValueError("not a Figma design link")
+    return value
+
+
+# A Figma frame to build the screen from (agents/design.py); "" = none
+FigmaUrl = Annotated[
+    str, StringConstraints(strip_whitespace=True, max_length=500), AfterValidator(_a_figma_link)
+]
+
+
 class RunRequest(BaseModel):
     ticket: TicketKey
     approve_plan: bool = False  # pause after planning until a human decides
-    # A Figma frame to build the screen from (agents/design.py); "" = none
-    figma_url: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] = ""
+    figma_url: FigmaUrl = ""
     project_id: int | None = None  # the user's own project; None = the demo
-
-    @field_validator("figma_url")
-    @classmethod
-    def _a_figma_link(cls, value: str) -> str:
-        link = find_link(value)
-        if value and (link is None or link.url != value):
-            raise ValueError("not a Figma design link")
-        return value
 
 
 @router.post("", status_code=status.HTTP_202_ACCEPTED)
 def start_run(body: RunRequest, user: CurrentUser) -> JobStarted:
-    """Queue a run. 202 = accepted, not finished. Each run uses one of the account's free
-    runs (403 when none are left). On the user's own project, the ticket must be in their
-    Jira project, and their runs share a daily budget (429 past it). The budget is ours to
-    know: the message names a run limit, never an amount."""
+    """Queue a run of an existing ticket. 202 = accepted, not finished. Each run uses one
+    of the account's free runs (403 when none are left), and a ticket already running
+    gets 409. On the user's own project, the ticket must be in their Jira project, and
+    their runs share a daily budget (429 past it). On the demo, a ticket can be run only
+    by the account that wrote it (POST /runs/new); the owner may run any."""
     if body.project_id is not None:
         _check_own_run(user, body.project_id, body.ticket)
-    settings = get_settings()
     factory = session_factory()  # opened after the request is validated: a bad one gets 422
     user_id = ensure_user(factory, user.id, user.email)
-    limited = not is_owner(user)
-    if limited and not take_run(factory, user_id, settings.free_runs):
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN,
-            f"You've used your {settings.free_runs} free runs. "
-            "Watch the replay, or get in touch for more",
-        )
-    try:
+    with factory() as session:
+        project_id = body.project_id or demo_project_id(session, get_settings())
+        if body.project_id is None and not is_owner(user):
+            if not started_demo_run(session, user_id, body.ticket):
+                raise HTTPException(
+                    status.HTTP_403_FORBIDDEN,
+                    "demo tickets belong to the account that wrote them: describe your "
+                    "change to start your own",
+                )
+        if project_id is not None and is_running(session, project_id, body.ticket):
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, f"{body.ticket} is already running: watch it live"
+            )
+    with free_run(factory, user_id, user):
         job = celery_app.send_task(
             "run_ticket", args=[body.ticket, body.approve_plan, body.figma_url, body.project_id]
         )
+    return JobStarted(job_id=job.id)
+
+
+class NewTicketRequest(BaseModel):
+    """A change to the demo app, described the way you'd write a ticket."""
+
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=5, max_length=120)]
+    details: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=20, max_length=4000)
+    ]
+    approve_plan: bool = False
+    figma_url: FigmaUrl = ""
+
+
+class TicketStarted(JobStarted):
+    ticket: str  # the Jira key made for it, e.g. KAN-21
+
+
+VISITOR_LABEL = "visitor-request"
+
+
+@router.post("/new", status_code=status.HTTP_202_ACCEPTED)
+def new_ticket_run(body: NewTicketRequest, user: CurrentUser) -> TicketStarted:
+    """Write a new ticket on the demo project and run it. The ticket, its run and its pull
+    request are this account's alone. Uses one free run (403 when none are left)."""
+    settings = get_settings()
+    factory = session_factory()
+    user_id = ensure_user(factory, user.id, user.email)
+    with free_run(factory, user_id, user):
+        jira = demo_jira(settings)
+        try:
+            ticket = jira.create_ticket(
+                demo_project_key(settings),
+                body.title,
+                text_to_adf(f"{body.details}\n\nWritten by a visitor on Agent Dev Team."),
+                [VISITOR_LABEL],
+            )
+        finally:
+            jira.close()
+        record_demo_run(factory, user_id, ticket)  # theirs, before anything can show it
+        job = celery_app.send_task(
+            "run_ticket", args=[ticket, body.approve_plan, body.figma_url, None]
+        )
+    return TicketStarted(job_id=job.id, ticket=ticket)
+
+
+@contextmanager
+def free_run(factory: sessionmaker[Session], user_id: int, user: User) -> Iterator[None]:
+    """Use one of the account's free runs for the work inside, and give it back if that
+    work fails (nothing ran). The owner has no limit."""
+    limited = not is_owner(user)
+    free_runs = get_settings().free_runs
+    if limited and not take_run(factory, user_id, free_runs):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            f"You've used your {free_runs} free runs. Watch the replay, or get in touch for more",
+        )
+    try:
+        yield
     except Exception:
         if limited:
-            give_back_run(factory, user_id)  # nothing ran: the run isn't used up
+            give_back_run(factory, user_id)
         raise
-    if body.project_id is None:
-        record_demo_run(factory, user_id, body.ticket)  # so they, and only they, see it
-    return JobStarted(job_id=job.id)
+
+
+def demo_jira(settings: Settings) -> JiraClient:
+    """The demo project's Jira, with the service's own credentials."""
+    if not (settings.jira_base_url and settings.jira_email and settings.jira_api_token):
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "the demo Jira isn't set up")
+    return JiraClient(
+        settings.jira_base_url, settings.jira_email, settings.jira_api_token.get_secret_value()
+    )
+
+
+def demo_project_key(settings: Settings) -> str:
+    if not settings.jira_project_key:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "the demo Jira isn't set up")
+    return settings.jira_project_key
 
 
 def _check_own_run(user: User, project_id: int, ticket: str) -> None:
