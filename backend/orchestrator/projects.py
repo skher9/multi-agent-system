@@ -11,12 +11,12 @@ users -> projects (their own project is the one whose repo their GitHub points a
 
 from dataclasses import dataclass
 
-from sqlalchemy import delete, or_, select
+from sqlalchemy import ColumnElement, delete, exists, or_, select, true
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from api.config import Settings
-from db.models import Integration, IntegrationKind, Project, ProjectKind, User
+from db.models import DemoRun, Feature, Integration, IntegrationKind, Project, ProjectKind, User
 from services.secret_box import SecretBox
 from services.workspace import github_remote
 
@@ -107,6 +107,30 @@ def visible_project_ids(session: Session, settings: Settings, user_id: int) -> l
         select(Project.id).where(or_(Project.user_id == user_id, Project.id == demo))
     )
     return list(rows)
+
+
+def runs_visible_to(user_id: int, demo: int | None, *, owner: bool) -> ColumnElement[bool]:
+    """Which features, among the projects a user may see, are theirs to see: everything on
+    their own projects; on the shared demo, only tickets they started (DemoRun). The owner
+    runs the demo and sees all of it."""
+    if owner or demo is None:
+        return true()
+    started = select(DemoRun.id).where(
+        DemoRun.user_id == user_id, DemoRun.ticket == Feature.jira_key
+    )
+    return or_(Feature.project_id != demo, exists(started))
+
+
+def started_demo_run(session: Session, user_id: int, ticket: str) -> bool:
+    return (
+        session.scalar(select(exists().where(DemoRun.user_id == user_id, DemoRun.ticket == ticket)))
+        or False
+    )
+
+
+def record_demo_run(factory: sessionmaker[Session], user_id: int, ticket: str) -> None:
+    with factory.begin() as session:
+        session.add(DemoRun(user_id=user_id, ticket=ticket))
 
 
 def connect(

@@ -45,7 +45,7 @@ export function AuthForm({ mode, providers }: { mode: Mode; providers: SocialPro
     const email = String(form.get("email"));
     const password = String(form.get("password"));
     // The confirm link lands here once clicked, already logged in
-    const callbackURL = "/dashboard";
+    const callbackURL = "/runs";
     const { error } =
       mode === "signup"
         ? await authClient.signUp.email({
@@ -68,7 +68,7 @@ export function AuthForm({ mode, providers }: { mode: Mode; providers: SocialPro
       setVerifyEmail(email); // no session until the email is confirmed
       return;
     }
-    router.push("/dashboard");
+    router.push("/runs");
     router.refresh();
   }
 
@@ -93,8 +93,8 @@ export function AuthForm({ mode, providers }: { mode: Mode; providers: SocialPro
   async function social(provider: SocialProvider) {
     setError("");
     setPending(true);
-    // Leaves for Google/GitHub; they send the visitor back to /dashboard
-    const { error } = await authClient.signIn.social({ provider, callbackURL: "/dashboard" });
+    // Leaves for Google/GitHub; they send the visitor back to /runs
+    const { error } = await authClient.signIn.social({ provider, callbackURL: "/runs" });
     if (error) {
       setPending(false);
       setError(error.message ?? "Couldn't reach the login provider. Please try again.");

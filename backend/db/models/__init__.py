@@ -11,10 +11,11 @@ from db.models.projects import (
     RepoRule,
     User,
 )
-from db.models.runs import AgentRun, EventKind, LlmCall, RunEvent
+from db.models.runs import AgentRun, DemoRun, EventKind, LlmCall, RunEvent
 from db.models.work import Approval, ApprovalKind, Feature, Task
 
 __all__ = [
+    "DemoRun",
     "AgentRun",
     "Approval",
     "ApprovalKind",

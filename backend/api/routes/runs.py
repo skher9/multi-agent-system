@@ -28,6 +28,9 @@ from orchestrator.projects import (
     ensure_user,
     integrations,
     own_project,
+    record_demo_run,
+    runs_visible_to,
+    started_demo_run,
     visible_project_ids,
 )
 from services.figma import find_link
@@ -71,7 +74,7 @@ def start_run(body: RunRequest, user: CurrentUser) -> JobStarted:
     settings = get_settings()
     factory = session_factory()  # opened after the request is validated: a bad one gets 422
     user_id = ensure_user(factory, user.id, user.email)
-    limited = not unlimited(user.email, settings.agent_owner_email)
+    limited = not is_owner(user)
     if limited and not take_run(factory, user_id, settings.free_runs):
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,
@@ -86,6 +89,8 @@ def start_run(body: RunRequest, user: CurrentUser) -> JobStarted:
         if limited:
             give_back_run(factory, user_id)  # nothing ran: the run isn't used up
         raise
+    if body.project_id is None:
+        record_demo_run(factory, user_id, body.ticket)  # so they, and only they, see it
     return JobStarted(job_id=job.id)
 
 
@@ -146,15 +151,18 @@ class RunSummary(BaseModel):
 
 @router.get("")
 def recent_runs(user: CurrentUser, factory: SessionFactory) -> list[RunSummary]:
-    """The latest runs the user may see (the demo's and their own), newest first."""
+    """The user's latest runs, newest first: their own projects', and the demo runs they
+    started."""
     user_id = ensure_user(factory, user.id, user.email)
+    settings = get_settings()
     with factory() as session:
-        demo = demo_project_id(session, get_settings())
+        demo = demo_project_id(session, settings)
         features = session.scalars(
             select(Feature)
             .where(
                 Feature.jira_key.is_not(None),
-                Feature.project_id.in_(visible_project_ids(session, get_settings(), user_id)),
+                Feature.project_id.in_(visible_project_ids(session, settings, user_id)),
+                runs_visible_to(user_id, demo, owner=is_owner(user)),
             )
             .order_by(Feature.updated_at.desc())
             .limit(RECENT_RUNS)
@@ -265,7 +273,9 @@ def run_events(
         feature = session.scalars(
             select(Feature).where(Feature.project_id == project, Feature.jira_key == ticket)
         ).first()
-        if feature is None:
+        if feature is None or (
+            demo and not is_owner(user) and not started_demo_run(session, user_id, ticket)
+        ):  # someone else's demo run looks the same as no run
             raise HTTPException(status.HTTP_404_NOT_FOUND, f"no run for {ticket} yet")
         rows = session.scalars(
             select(RunEvent)
@@ -328,13 +338,18 @@ def decide_plan(
 ) -> JobStarted:
     """Answer a run paused for plan approval: approve, revise (with feedback) or reject.
     The job's result is "not_waiting" if no plan was waiting."""
-    if project_id is not None:  # the demo needs no check: anyone may decide its plans
-        factory = session_factory()
-        user_id = ensure_user(factory, user.id, user.email)
-        with factory() as session:
-            _visible(session, user_id, project_id)
+    factory = session_factory()
+    user_id = ensure_user(factory, user.id, user.email)
+    with factory() as session:
+        _, demo = _visible(session, user_id, project_id)
+        if demo and not is_owner(user) and not started_demo_run(session, user_id, ticket):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, f"no run for {ticket} yet")
     job = celery_app.send_task("decide_plan", args=[ticket, body.model_dump(), project_id])
     return JobStarted(job_id=job.id)
+
+
+def is_owner(user: User) -> bool:
+    return unlimited(user.email, get_settings().agent_owner_email)
 
 
 def _visible(session: Session, user_id: int, project_id: int | None) -> tuple[int, bool]:
