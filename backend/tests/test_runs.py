@@ -30,6 +30,8 @@ def no_credit_check(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setattr(runs, "record_demo_run", lambda factory, user_id, ticket: None)
     monkeypatch.setattr(runs, "_visible", lambda session, user_id, project_id: (1, True))
     monkeypatch.setattr(runs, "started_demo_run", lambda session, user_id, ticket: True)
+    monkeypatch.setattr(runs, "demo_project_id", lambda session, settings: 1)
+    monkeypatch.setattr(runs, "is_running", lambda session, project_id, ticket: False)
     yield
 
 
@@ -156,3 +158,18 @@ def test_open_pipeline_names_every_missing_setting() -> None:
         "DATABASE_URL, JIRA_BASE_URL, JIRA_EMAIL, JIRA_API_TOKEN, AGENT_REPO, AGENT_OWNER_EMAIL, "
         "GITHUB_TOKEN, R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET"
     )
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"title": "Hi", "details": "A contact page with a form that thanks you"},
+        {"title": "Add a contact page", "details": "too short"},
+        {"title": "Add a contact page", "details": "x" * 4001},
+    ],
+)
+def test_new_ticket_needs_a_real_title_and_details(
+    monkeypatch: pytest.MonkeyPatch, body: dict[str, str]
+) -> None:
+    monkeypatch.setattr(celery_app, "send_task", lambda *a, **k: pytest.fail("queued"))
+    assert client.post("/runs/new", json=body).status_code == 422

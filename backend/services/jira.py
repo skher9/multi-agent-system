@@ -18,6 +18,7 @@ PROJECT_KEY = re.compile(r"[A-Z][A-Z0-9]+")  # "KAN"
 # The subtask issue type's name in team-managed Jira projects ("Sub-task" in
 # company-managed ones); used when the project's own types can't be read
 SUBTASK_TYPE = "Subtask"
+TASK_TYPE = "Task"
 
 
 class TicketNotFoundError(Exception):
@@ -106,6 +107,23 @@ class JiraClient:
             "project": {"key": project},
             "parent": {"key": parent_key},
             "issuetype": self._subtask_type(project),
+            "summary": summary,
+            "description": description,
+            "labels": labels,
+        }
+        response = self._http.post("/rest/api/3/issue", json={"fields": fields})
+        response.raise_for_status()
+        return response.json()["key"]
+
+    def create_ticket(
+        self, project: str, summary: str, description: dict[str, Any], labels: list[str]
+    ) -> str:
+        """Create a Task in a project; return its key, e.g. "KAN-21"."""
+        if not PROJECT_KEY.fullmatch(project) or not all(LABEL.fullmatch(lab) for lab in labels):
+            raise ValueError(f"bad project key or label: {project!r}, {labels!r}")
+        fields = {
+            "project": {"key": project},
+            "issuetype": {"name": TASK_TYPE},
             "summary": summary,
             "description": description,
             "labels": labels,
@@ -223,3 +241,19 @@ def _inline(nodes: list[dict[str, Any]]) -> str:
         elif "content" in node:
             parts.append(_inline(node["content"]))
     return "".join(parts)
+
+
+def text_to_adf(text: str) -> dict[str, Any]:
+    """Plain text as a Jira document: one paragraph per block of lines, line breaks kept."""
+    paragraphs = []
+    for block in (b.strip() for b in text.split("\n\n")):
+        if not block:
+            continue
+        content: list[dict[str, Any]] = []
+        for n, line in enumerate(block.splitlines()):
+            if n:
+                content.append({"type": "hardBreak"})
+            if line:
+                content.append({"type": "text", "text": line})
+        paragraphs.append({"type": "paragraph", "content": content})
+    return {"type": "doc", "version": 1, "content": paragraphs}

@@ -8,7 +8,7 @@ import { Button, ButtonLink } from "@/components/button";
 import { useOwnProject, type OwnProjectState } from "@/components/own-project";
 import { Card } from "@/components/ui/card";
 import { Chip } from "@/components/ui/chip";
-import { FormError, INPUT } from "@/components/ui/field";
+import { Field, FormError, INPUT } from "@/components/ui/field";
 import { api } from "@/lib/api/client";
 import type { components } from "@/lib/api/schema";
 import { useCredits } from "@/lib/runs/use-credits";
@@ -46,17 +46,29 @@ export function StartRun() {
     setError("");
     setPending(true);
     const form = new FormData(event.currentTarget);
-    const ticket = String(form.get("ticket")).trim().toUpperCase();
     const figmaUrl = String(form.get("figma_url") ?? "").trim();
+    const approvePlan = form.get("approve_plan") === "on";
     const projectId = useOwn ? (own?.project_id ?? null) : null;
-    const { data, error, response } = await api.POST("/runs", {
-      body: {
-        ticket,
-        approve_plan: form.get("approve_plan") === "on",
-        figma_url: figmaUrl,
-        project_id: projectId,
-      },
-    });
+    async function startTicket(ticket: string) {
+      const started = await api.POST("/runs", {
+        body: { ticket, approve_plan: approvePlan, figma_url: figmaUrl, project_id: projectId },
+      });
+      return { ...started, data: started.data && { ...started.data, ticket } };
+    }
+
+    // Your own project: a ticket from your Jira. The demo: a change you describe, written
+    // up as a new ticket that only you can see. Both answer with the job and the ticket
+    const { data, error, response } = useOwn
+      ? await startTicket(String(form.get("ticket")).trim().toUpperCase())
+      : await api.POST("/runs/new", {
+          body: {
+            title: String(form.get("title")).trim(),
+            details: String(form.get("details")).trim(),
+            approve_plan: approvePlan,
+            figma_url: figmaUrl,
+          },
+        });
+
     setPending(false);
     if (!data) {
       const detail = (error as { detail?: unknown } | undefined)?.detail;
@@ -66,7 +78,9 @@ export function StartRun() {
           : response.status === 422
             ? figmaUrl && !FIGMA_LINK.test(figmaUrl)
               ? "That doesn't look like a Figma design link. Copy it from Figma's Share button."
-              : `That doesn't look like a ticket key. Use the form ${keyHint(project)}.`
+              : useOwn
+                ? `That doesn't look like a ticket key. Use the form ${keyHint(project)}.`
+                : "Give the change a title (5+ characters) and say what must be true when it's done (20+ characters)."
             : response.status === 401
               ? "Your login expired. Refresh the page and try again."
               : "Couldn't start the run. Please try again.",
@@ -74,8 +88,8 @@ export function StartRun() {
       return;
     }
     spendOne();
-    const href = runHref({ ticket, project_id: projectId ?? 0, demo: projectId === null });
-    setJob({ id: data.job_id, ticket, status: "PENDING", href });
+    const href = runHref({ ticket: data.ticket, project_id: projectId ?? 0, demo: !useOwn });
+    setJob({ id: data.job_id, ticket: data.ticket, status: "PENDING", href });
     router.push(href); // watch it live
   }
 
@@ -103,7 +117,9 @@ export function StartRun() {
         )}
       </header>
       <p className="mt-1 text-sm text-muted">
-        Enter a Jira ticket. The agents read it, plan, build, test and open a pull request.
+        {useOwn
+          ? "Enter a ticket from your Jira. The agents read it, plan, build, test and open a pull request."
+          : "Describe a change to the demo app. We write it up as a Jira ticket, then the agents plan, build, test and open a pull request. Only you can see it."}
       </p>
       {own?.ready && (
         <fieldset className="mt-4 grid grid-cols-2 gap-1 rounded-2xl border-ink-line bg-canvas p-1 text-sm">
@@ -130,13 +146,43 @@ export function StartRun() {
       )}
       {project && <ProjectCard project={project} />}
       <form onSubmit={onSubmit} className="mt-5 space-y-3">
-        <input
-          name="ticket"
-          required
-          placeholder={`Ticket key, e.g. ${keyHint(project)}`}
-          autoComplete="off"
-          className={`${INPUT} w-full`}
-        />
+        {useOwn ? (
+          <input
+            name="ticket"
+            required
+            aria-label="Jira ticket key"
+            placeholder={`Ticket key, e.g. ${keyHint(project)}`}
+            autoComplete="off"
+            className={`${INPUT} w-full`}
+          />
+        ) : (
+          <>
+            <Field label="What should change?">
+              <input
+                name="title"
+                required
+                minLength={5}
+                maxLength={120}
+                placeholder="Add a contact page"
+                autoComplete="off"
+                className={INPUT}
+              />
+            </Field>
+            <Field label="What must be true when it's done?">
+              <textarea
+                name="details"
+                required
+                minLength={20}
+                maxLength={4000}
+                rows={4}
+                placeholder={
+                  "- The page has name, email and message fields\n- Sending it shows a thank-you message"
+                }
+                className={`${INPUT} py-2.5`}
+              />
+            </Field>
+          </>
+        )}
         <div>
           <input
             name="figma_url"

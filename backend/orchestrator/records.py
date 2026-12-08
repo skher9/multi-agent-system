@@ -97,6 +97,21 @@ def claim_feature(factory: sessionmaker[Session], feature_id: int) -> bool:
         return claimed is not None
 
 
+def is_running(session: Session, project_id: int, ticket: str) -> bool:
+    """A run of this ticket is going on now (a "running" older than STALE_AFTER is dead)."""
+    return (
+        session.scalar(
+            select(Feature.id).where(
+                Feature.project_id == project_id,
+                Feature.jira_key == ticket,
+                Feature.status == "running",
+                Feature.updated_at >= func.now() - STALE_AFTER,
+            )
+        )
+        is not None
+    )
+
+
 def update_feature(
     factory: sessionmaker[Session], feature_id: int, *, status: str, title: str | None = None
 ) -> None:

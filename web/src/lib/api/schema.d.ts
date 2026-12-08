@@ -237,12 +237,34 @@ export interface paths {
         put?: never;
         /**
          * Start Run
-         * @description Queue a run. 202 = accepted, not finished. Each run uses one of the account's free
-         *     runs (403 when none are left). On the user's own project, the ticket must be in their
-         *     Jira project, and their runs share a daily budget (429 past it). The budget is ours to
-         *     know: the message names a run limit, never an amount.
+         * @description Queue a run of an existing ticket. 202 = accepted, not finished. Each run uses one
+         *     of the account's free runs (403 when none are left), and a ticket already running
+         *     gets 409. On the user's own project, the ticket must be in their Jira project, and
+         *     their runs share a daily budget (429 past it). On the demo, a ticket can be run only
+         *     by the account that wrote it (POST /runs/new); the owner may run any.
          */
         post: operations["start_run_runs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/runs/new": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * New Ticket Run
+         * @description Write a new ticket on the demo project and run it. The ticket, its run and its pull
+         *     request are this account's alone. Uses one free run (403 when none are left).
+         */
+        post: operations["new_ticket_run_runs_new_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -420,6 +442,26 @@ export interface components {
              */
             pr: number;
         };
+        /**
+         * NewTicketRequest
+         * @description A change to the demo app, described the way you'd write a ticket.
+         */
+        NewTicketRequest: {
+            /** Title */
+            title: string;
+            /** Details */
+            details: string;
+            /**
+             * Approve Plan
+             * @default false
+             */
+            approve_plan: boolean;
+            /**
+             * Figma Url
+             * @default
+             */
+            figma_url: string;
+        };
         /** OwnProject */
         OwnProject: {
             /** Available */
@@ -550,6 +592,13 @@ export interface components {
              * Format: date-time
              */
             sent_at: string;
+        };
+        /** TicketStarted */
+        TicketStarted: {
+            /** Job Id */
+            job_id: string;
+            /** Ticket */
+            ticket: string;
         };
         /** ValidationError */
         ValidationError: {
@@ -1022,6 +1071,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["JobStarted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    new_ticket_run_runs_new_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewTicketRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TicketStarted"];
                 };
             };
             /** @description Validation Error */

@@ -6,7 +6,7 @@ from typing import Any
 import httpx2
 import pytest
 
-from services.jira import JiraClient, TicketNotFoundError, adf_to_text
+from services.jira import JiraClient, TicketNotFoundError, adf_to_text, text_to_adf
 
 
 def make_client(handler: Callable[[httpx2.Request], httpx2.Response]) -> JiraClient:
@@ -221,3 +221,32 @@ def test_find_subtasks_never_builds_jql_from_bad_input(key: str, label: str) -> 
     client = make_client(lambda _r: pytest.fail("no request should be sent"))
     with pytest.raises(ValueError):
         client.find_subtasks(key, label)
+
+
+def test_create_ticket_makes_a_task_with_labels() -> None:
+    sent: list[dict[str, Any]] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        assert request.url.path == "/rest/api/3/issue"
+        sent.append(json.loads(request.content))
+        return httpx2.Response(201, json={"id": "10070", "key": "KAN-21"})
+
+    key = make_client(handler).create_ticket(
+        "KAN", "Add a contact page", p("Do it"), ["visitor-request"]
+    )
+    assert key == "KAN-21"
+    fields = sent[0]["fields"]
+    assert fields["project"] == {"key": "KAN"} and fields["issuetype"] == {"name": "Task"}
+    assert fields["labels"] == ["visitor-request"] and "parent" not in fields
+    with pytest.raises(ValueError):
+        make_client(handler).create_ticket("KAN", "x", p("y"), ['bad" OR 1=1'])
+
+
+def test_text_to_adf_keeps_paragraphs_and_line_breaks() -> None:
+    doc = text_to_adf("Add a page.\n\n- shows a form\n- thanks you\n\n\n")
+    assert doc["type"] == "doc" and len(doc["content"]) == 2
+    assert doc["content"][1]["content"] == [
+        {"type": "text", "text": "- shows a form"},
+        {"type": "hardBreak"},
+        {"type": "text", "text": "- thanks you"},
+    ]
