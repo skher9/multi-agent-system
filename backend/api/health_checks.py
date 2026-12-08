@@ -12,7 +12,6 @@ from services.github import GitHubClient
 from services.jira import JiraClient
 from services.openrouter import OpenRouterClient
 from services.r2 import R2Credentials, R2Storage
-from services.realtime import PusherCredentials, Realtime
 
 
 def check_database(settings: Settings) -> None:
@@ -58,28 +57,6 @@ def check_github(settings: Settings) -> None:
         client.close()
 
 
-def realtime_from_settings(settings: Settings) -> Realtime:
-    if not (
-        settings.pusher_app_id
-        and settings.pusher_key
-        and settings.pusher_secret
-        and settings.pusher_cluster
-    ):
-        raise NotConfiguredError("PUSHER_APP_ID, PUSHER_KEY, PUSHER_SECRET, PUSHER_CLUSTER")
-    return Realtime(
-        PusherCredentials(
-            app_id=settings.pusher_app_id,
-            key=settings.pusher_key,
-            secret=settings.pusher_secret.get_secret_value(),
-            cluster=settings.pusher_cluster,
-        )
-    )
-
-
-def check_pusher(settings: Settings) -> None:
-    realtime_from_settings(settings).ping()
-
-
 def check_openrouter(settings: Settings) -> None:
     if settings.openrouter_api_key is None:
         raise NotConfiguredError("OPENROUTER_API_KEY")
@@ -107,9 +84,6 @@ CHECKS: dict[str, CheckFn] = {
     "redis": check_redis,
     "r2": check_r2,
     "github": check_github,
-    "pusher": check_pusher,
     "openrouter": check_openrouter,
     "jira": check_jira,
 }
-# Not needed to run tickets: the run window reads events from the API, not from Pusher
-OPTIONAL = frozenset({"pusher"})

@@ -49,12 +49,6 @@ class Settings(BaseSettings):
     github_token: SecretStr | None = None
     github_org: str | None = None
 
-    # Pusher Channels
-    pusher_app_id: str | None = None
-    pusher_key: str | None = None
-    pusher_secret: SecretStr | None = None
-    pusher_cluster: str | None = None
-
     # OpenRouter
     openrouter_api_key: SecretStr | None = None
 
