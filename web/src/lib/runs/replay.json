@@ -1,5 +1,5 @@
 {
- "ticket": "BENCH-4",
+ "ticket": "DEMO-1",
  "title": "Add a like button to the home page",
  "prUrl": null,
  "events": [
@@ -805,7 +805,7 @@
    "kind": "step",
    "data": {
     "role": "developer",
-    "text": "Pushing the branch agent/BENCH-4"
+    "text": "Pushing the branch agent/DEMO-1"
    },
    "agentRunId": 774,
    "createdAt": "2026-11-25T05:09:45.790714+00:00"
@@ -1238,7 +1238,7 @@
    "kind": "step",
    "data": {
     "role": "reviewer",
-    "text": "Reading the changes on agent/BENCH-4"
+    "text": "Reading the changes on agent/DEMO-1"
    },
    "agentRunId": 789,
    "createdAt": "2026-11-25T05:15:26.687771+00:00"

@@ -5,11 +5,13 @@ import type { Tone } from "@/components/ui/tone";
 import { AGENTS, agentTone } from "@/lib/agents";
 
 // Benchmark: the same 6 tickets on the same repo, before and after (docs in the repo)
+// Benchmark rounds, before and after; every number is in RESULTS.md
 const RESULTS: [before: string, after: string, label: string, tone: Tone][] = [
-  ["5 of 6", "6 of 6", "tickets built correctly", "mint"],
-  ["~50%", "~20%", "of tool calls wasted", "butter"],
-  ["~15 min", "~4 min", "per ticket, before browser tests", "sky"],
+  ["5 of 6", "9 of 9", "tickets end in a reviewed pull request", "mint"],
+  ["6 of 8", "8 of 9", "meet the quality bar, graded by an outside model", "butter"],
+  ["~50%", "~20%", "of tool calls wasted", "sky"],
 ];
+const RESULTS_URL = "https://github.com/skher9/multi-agent-system/blob/main/RESULTS.md";
 
 const TRUST: [title: string, text: string, tone: Tone][] = [
   [
@@ -152,8 +154,12 @@ function Results() {
           Measured, not promised.
         </h2>
         <p className="max-w-sm text-sm leading-relaxed text-muted">
-          The same six tickets on the same repo, before and after the work on context, guardrails
-          and model choice. The method and every round are in the repo.
+          The same benchmark tickets on the same repo, before and after the work on context, checks
+          and models.{" "}
+          <a href={RESULTS_URL} className="font-semibold text-ink underline underline-offset-4">
+            Every round and what broke
+          </a>
+          .
         </p>
       </header>
       <dl className="mt-12 grid gap-6 sm:grid-cols-3">

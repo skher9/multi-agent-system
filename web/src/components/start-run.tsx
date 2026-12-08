@@ -6,6 +6,7 @@ import { useEffect, useState, type FormEvent } from "react";
 
 import { Button, ButtonLink } from "@/components/button";
 import { useOwnProject, type OwnProjectState } from "@/components/own-project";
+import { CONTACT_EMAIL } from "@/components/legal";
 import { Card } from "@/components/ui/card";
 import { Chip } from "@/components/ui/chip";
 import { Field, FormError, INPUT } from "@/components/ui/field";
@@ -204,13 +205,20 @@ export function StartRun() {
         <FormError message={error} />
         {outOfRuns && (
           <p className="text-sm text-muted">
-            You&apos;ve used your free runs. You can still watch any run, and the{" "}
+            You&apos;ve used your free runs. You can still watch your runs and the{" "}
             <Link
               href="/runs/sample"
               className="font-semibold text-ink underline underline-offset-2"
             >
               replay
             </Link>
+            . Want more?{" "}
+            <a
+              href={`mailto:${CONTACT_EMAIL}?subject=More%20runs%20on%20Agent%20Dev%20Team`}
+              className="font-semibold text-ink underline underline-offset-2"
+            >
+              Email {CONTACT_EMAIL}
+            </a>
             .
           </p>
         )}
