@@ -160,6 +160,10 @@ cd backend && uv run celery -A workers.celery_app worker  # background worker
 pnpm --filter web dev                                     # website on :3000
 ```
 
+## Deploying
+
+See [DEPLOY.md](DEPLOY.md): the website deploys itself; the backend is one command.
+
 ## Checks
 
 ```bash
