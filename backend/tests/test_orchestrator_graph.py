@@ -20,7 +20,14 @@ from agents.qa import QaReport
 from agents.reviewer import Review
 from agents.ticket_reader import TicketSpec
 from llm_router.router import LlmRouter
-from orchestrator.graph import MAX_REVISIONS, PipelineStop, RunContext, build_graph
+from orchestrator.graph import (
+    MAX_FIXES,
+    MAX_REVISIONS,
+    PipelineStop,
+    RunContext,
+    build_graph,
+    recount_crashed_fix,
+)
 from services.jira import JiraClient
 from services.openrouter import OpenRouterClient
 from tests.test_planner import GOOD_PLAN
@@ -214,7 +221,7 @@ def test_ready_ticket_is_planned_split_into_subtasks_then_developed() -> None:
     fakes = Fakes(READY)
     assert nodes_visited(fakes) == [
         "fetch_ticket", "read_ticket", "plan", "create_subtasks", "develop", "verify", "open_pr",
-        "review", "post_review",
+        "link_pr", "review", "post_review",
     ]  # fmt: skip
     assert fakes.agent_runs == ["ticket_reader", "planner", "developer", "reviewer"]
     # The developer built the plan on the commit the planner looked at
@@ -314,6 +321,61 @@ def test_a_crashed_run_resumes_without_redoing_finished_nodes() -> None:
     assert len(fakes.comments) == 1
 
 
+def test_rerun_does_not_repost_the_pr_link() -> None:
+    """The PR and its Jira link are separate nodes: a failed link resumes at the link
+    (the PR isn't opened again), and the link is posted once."""
+    fakes = Fakes(READY, fail_posts=1)  # the PR link is the run's first comment
+    opened: list[str] = []
+    open_pr = fakes.context.open_pr
+
+    def counting_open_pr(branch: str, title: str, body: str) -> tuple[int, str]:
+        opened.append(branch)
+        return open_pr(branch, title, body)
+
+    context = replace(fakes.context, open_pr=counting_open_pr)
+    graph = build_graph(checkpointer=InMemorySaver())
+    config: RunnableConfig = {"configurable": {"thread_id": "run-pr"}}
+    with pytest.raises(httpx2.HTTPStatusError):
+        graph.invoke({"ticket_key": "KAN-4"}, config, context=context)
+    assert graph.get_state(config).next == ("link_pr",)
+
+    final = graph.invoke(None, config, context=context)
+
+    assert final["outcome"] == "ready_to_merge"
+    assert opened == ["agent/KAN-4"]
+    [link] = fakes.comments
+    assert "pull/7" in json.dumps(link)
+
+
+def test_fix_redone_after_a_crash_counts_against_max_fixes() -> None:
+    """Every fix try may push, so every try counts: fixes crashing after their push end
+    at MAX_FIXES pushes, not one more per crash."""
+    fakes = Fakes(READY, reviews=(CHANGES, CHANGES))
+    graph = build_graph(checkpointer=InMemorySaver())
+    config: RunnableConfig = {"configurable": {"thread_id": "run-fix"}}
+    make_fix = fakes.context.make_fix
+
+    def crashing_fix(*args: Any) -> tuple[DevResult, str]:
+        make_fix(*args)  # pushed...
+        raise RuntimeError("worker died")  # ...then the worker died
+
+    context = replace(fakes.context, make_fix=crashing_fix)
+    with pytest.raises(RuntimeError):
+        graph.invoke({"ticket_key": "KAN-4"}, config, context=context)
+    for _ in range(MAX_FIXES - 1):
+        recount_crashed_fix(graph, config)
+        with pytest.raises(RuntimeError):
+            graph.invoke(None, config, context=context)
+
+    recount_crashed_fix(graph, config)
+    final = graph.invoke(None, config, context=context)
+
+    assert len(fakes.fixed) == MAX_FIXES  # pushes
+    assert final["fixes"] == MAX_FIXES
+    assert final["outcome"] == "needs_human"  # out of rounds: the last review is posted
+    assert len(fakes.pr_comments) == 1
+
+
 def test_approved_review_is_posted_on_the_pr() -> None:
     fakes = Fakes(READY)
     build_graph().invoke({"ticket_key": "KAN-4"}, context=fakes.context)
@@ -335,7 +397,9 @@ def test_a_human_takes_over_after_two_fix_rounds() -> None:
     graph = build_graph()
     updates = graph.stream({"ticket_key": "KAN-4"}, context=fakes.context, stream_mode="updates")
     visited = [node for update in updates for node in update]
-    assert visited[-6:] == ["review", "fix", "review", "fix", "review", "post_review"]
+    assert visited[-8:] == [
+        "review", "count_fix", "fix", "review", "count_fix", "fix", "review", "post_review",
+    ]  # fmt: skip
     [comment] = fakes.pr_comments
     assert "Review 3: 🔧 Changes needed" in comment
     assert "**`src/app/contact/page.tsx`**: No thanks" in comment

@@ -39,7 +39,14 @@ from llm_router.budget import (
 from llm_router.models import Role
 from llm_router.router import LlmRouter
 from orchestrator.decisions import PlanDecision
-from orchestrator.graph import PipelineStop, RunContext, RunInput, RunState, build_graph
+from orchestrator.graph import (
+    PipelineStop,
+    RunContext,
+    RunInput,
+    RunState,
+    build_graph,
+    recount_crashed_fix,
+)
 from orchestrator.records import (
     agent_run,
     claim_feature,
@@ -780,6 +787,7 @@ class _Run:
             and saved.values.get("approve_plan", False) == approve_plan
             and saved.values.get("figma_url", "") == figma_url
         ):
+            recount_crashed_fix(graph, config)
             graph_input = None  # None tells LangGraph "continue from the checkpoint"
         else:
             if saved is not None and saved.values:  # this thread has a run in it: a new one
@@ -795,9 +803,15 @@ class _Run:
         final: dict[str, Any] = {}
         self.event(EventKind.RUN_STARTED, {"resumed": graph_input is None})
         # "tasks" says a box started (its finish comes as "updates" too); "updates" says
-        # which box just finished; "values" is the state after it.
+        # which box just finished; "values" is the state after it. durability="sync" saves
+        # each box before the next starts, so a crash never redoes a box that finished
+        # (and its pushes or comments). Only with a checkpointer: LangGraph fails without.
         for mode, chunk in graph.stream(
-            graph_input, config, context=self.context(), stream_mode=["tasks", "updates", "values"]
+            graph_input,
+            config,
+            context=self.context(),
+            stream_mode=["tasks", "updates", "values"],
+            durability="sync" if pipeline.checkpointer is not None else None,
         ):
             if mode == "tasks":
                 task = cast(dict[str, Any], chunk)

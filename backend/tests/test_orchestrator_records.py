@@ -187,6 +187,15 @@ def timeline(session: Session, feature_id: int) -> list[tuple[str, dict[str, obj
     return [(e.kind, e.data) for e in events]
 
 
+def test_agent_run_bookkeeping_never_fails_the_work(
+    factory: sessionmaker[Session], project_id: int
+) -> None:
+    """The agent finished; failing to mark its row done must not make the node redo it."""
+    feature_id = ensure_feature(factory, project_id, "KAN-4")
+    with agent_run(factory, feature_id, "developer") as run_id, factory.begin() as session:
+        session.delete(session.get_one(AgentRun, run_id))  # the finish write will fail
+
+
 def test_record_event_never_raises(factory: sessionmaker[Session]) -> None:
     record_event(factory, -1, EventKind.RUN_STARTED)  # no such feature: insert fails, logged
 

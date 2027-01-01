@@ -44,6 +44,7 @@ export const NODES: Record<string, { role: string; doing: string }> = {
   develop: { role: "developer", doing: "Writing the code" },
   verify: { role: "qa", doing: "Running checks and browser tests" },
   open_pr: { role: "run", doing: "Opening the pull request" },
+  link_pr: { role: "run", doing: "Linking the pull request from the ticket" },
   review: { role: "reviewer", doing: "Reviewing the changes" },
   fix: { role: "developer", doing: "Fixing the review comments" },
   post_review: { role: "reviewer", doing: "Posting the review on the PR" },

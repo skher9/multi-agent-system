@@ -244,11 +244,16 @@ def agent_run(factory: sessionmaker[Session], feature_id: int, role: str) -> Ite
 
 
 def _finish(factory: sessionmaker[Session], task_id: int, run_id: int, status: str) -> None:
-    with factory.begin() as session:
-        run = session.get_one(AgentRun, run_id)
-        run.status = status
-        run.ended_at = datetime.now(UTC)
-        session.get_one(Task, task_id).status = status
+    """Mark the agent's turn ended. Never raises: the work itself is done, and a failed
+    bookkeeping write mustn't fail the node and make the agent redo (and repay) it."""
+    try:
+        with factory.begin() as session:
+            run = session.get_one(AgentRun, run_id)
+            run.status = status
+            run.ended_at = datetime.now(UTC)
+            session.get_one(Task, task_id).status = status
+    except SQLAlchemyError:
+        logger.warning("could not mark agent run %d %s", run_id, status, exc_info=True)
 
 
 def record_event(

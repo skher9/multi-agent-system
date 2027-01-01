@@ -31,7 +31,11 @@ export const STAGES: { name: string; role: string; nodes: string[] }[] = [
   },
   { name: "Developer", role: "developer", nodes: ["develop"] },
   { name: "Checks and QA", role: "qa", nodes: ["verify"] },
-  { name: "PR and review", role: "reviewer", nodes: ["open_pr", "review", "fix", "post_review"] },
+  {
+    name: "PR and review",
+    role: "reviewer",
+    nodes: ["open_pr", "link_pr", "review", "count_fix", "fix", "post_review"],
+  },
 ];
 
 /** Which box a graph node belongs to; -1 for nodes outside the boxes. */

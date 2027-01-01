@@ -12,9 +12,10 @@
     (plan, develop, verify and fix each go to post_problem -> end if a human must look,
      and so does a plan sent back more than MAX_REVISIONS times)
                                                                                     |
-                               end <- post_review <- approved / out of fixes <- review <- open_pr
-                                                                    |              ^
-                                                                 changes -> fix ---+   (max 2)
+                     end <- post_review <- approved / out of fixes <- review <- link_pr <- open_pr
+                                                                         |
+                                                              changes -> count_fix -> fix
+                                                              (then review again; max 2)
 
 Each box is a node: a function that gets the run's state and returns only the keys it
 changes. Routing is plain code (route_after_reader). Agents decide; nodes that act on the
@@ -34,6 +35,7 @@ from contextlib import AbstractContextManager
 from dataclasses import asdict, dataclass
 from typing import Any, Literal, NotRequired, TypedDict
 
+from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
@@ -311,8 +313,14 @@ def open_pr(state: RunState, runtime: Runtime[RunContext]) -> Update:
         VerifyResult.model_validate(state["verify"]) if "verify" in state else None,
     )
     number, url = ctx.open_pr(state["branch"], pr_title(key, spec), body)
-    ctx.jira.add_comment(key, pr_comment(url))
     return {"pr_number": number, "pr_url": url, "outcome": "in_review"}
+
+
+def link_pr(state: RunState, runtime: Runtime[RunContext]) -> Update:
+    """Link the PR from the ticket. Its own node: a failed comment resumes here
+    without reopening the PR, and a saved PR isn't commented on twice."""
+    runtime.context.jira.add_comment(state["ticket_key"], pr_comment(state["pr_url"]))
+    return {}
 
 
 def review(state: RunState, runtime: Runtime[RunContext]) -> Update:
@@ -349,14 +357,28 @@ def review(state: RunState, runtime: Runtime[RunContext]) -> Update:
     return {"review": result.model_dump(), "reviews": state.get("reviews", 0) + 1}
 
 
-def route_after_review(state: RunState) -> Literal["fix", "post_review"]:
+def route_after_review(state: RunState) -> Literal["count_fix", "post_review"]:
     wants_changes = state["review"]["verdict"] == "changes_requested"
-    return "fix" if wants_changes and state.get("fixes", 0) < MAX_FIXES else "post_review"
+    return "count_fix" if wants_changes and state.get("fixes", 0) < MAX_FIXES else "post_review"
+
+
+def count_fix(state: RunState) -> Update:
+    """Count the fix round before it runs (and pushes); see recount_crashed_fix."""
+    return {"fixes": state.get("fixes", 0) + 1}
+
+
+def recount_crashed_fix(
+    graph: CompiledStateGraph[Any, Any, Any, Any], config: RunnableConfig
+) -> None:
+    """Before resuming a run that crashed in `fix`: send it back through the review's
+    routing, so the redo counts as a new round (the crashed try may have pushed) and a
+    run out of rounds goes to post_review instead of pushing again."""
+    if graph.get_state(config).next == ("fix",):
+        graph.update_state(config, {}, as_node="review")
 
 
 def fix(state: RunState, runtime: Runtime[RunContext]) -> Update:
     ctx = runtime.context
-    fixes = state.get("fixes", 0) + 1
     try:
         with ctx.agent_run("developer") as run_id:
             dev, head_sha = ctx.make_fix(
@@ -368,8 +390,8 @@ def fix(state: RunState, runtime: Runtime[RunContext]) -> Update:
                 run_id,
             )
     except PipelineStop as stop:
-        return {"problem": str(stop), "fixes": fixes}
-    update: Update = {"fix_dev": dev.model_dump(), "fixes": fixes, "problem": dev.problem or ""}
+        return {"problem": str(stop)}
+    update: Update = {"fix_dev": dev.model_dump(), "problem": dev.problem or ""}
     return update if dev.problem else {**update, "head_sha": head_sha}
 
 
@@ -402,6 +424,8 @@ def build_graph(
     builder.add_node("open_pr", open_pr)
     builder.add_node("post_problem", post_problem)
     builder.add_node("review", review)
+    builder.add_node("link_pr", link_pr)
+    builder.add_node("count_fix", count_fix)
     builder.add_node("fix", fix)
     builder.add_node("post_review", post_review)
 
@@ -417,7 +441,9 @@ def build_graph(
     builder.add_conditional_edges("develop", route_after_develop)
     builder.add_conditional_edges("verify", route_after_verify)
     builder.add_edge("post_problem", END)
-    builder.add_edge("open_pr", "review")
+    builder.add_edge("open_pr", "link_pr")
+    builder.add_edge("link_pr", "review")
+    builder.add_edge("count_fix", "fix")
     builder.add_conditional_edges("review", route_after_review)
     builder.add_conditional_edges("fix", route_after_fix)
     builder.add_edge("post_review", END)
