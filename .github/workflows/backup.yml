@@ -1,0 +1,72 @@
+# Weekly encrypted backup of the production database to R2.
+# Neon's free plan keeps only 6 hours of history, so a bad change noticed the next day
+# could not be undone without this. The dump is encrypted with age before it leaves the
+# runner: R2 only ever holds ciphertext, and only the owner's private key can open it.
+#
+# Secrets (repo settings → Secrets and variables → Actions):
+#   BACKUP_DATABASE_URL   Neon direct (unpooled) connection string, production branch
+#   BACKUP_AGE_RECIPIENT  the owner's age public key (age1...); the private key stays offline
+#   R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET
+# Restore: see DEPLOY.md ("Database backups").
+name: backup
+
+on:
+  schedule:
+    - cron: "30 21 * * 0" # Sunday 21:30 UTC = Monday 03:00 IST
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backup
+  cancel-in-progress: false
+
+env:
+  KEEP: 8 # newest dumps kept; older ones are deleted
+
+jobs:
+  backup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Install pg_dump 17 and age
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
+            https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt noble-pgdg main" \
+            | sudo tee /etc/apt/sources.list.d/pgdg.list >/dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client-17 age
+
+      - name: Dump, encrypt, upload
+        env:
+          DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+          AGE_RECIPIENT: ${{ secrets.BACKUP_AGE_RECIPIENT }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: |
+          set -euo pipefail
+          if [ -z "$DATABASE_URL" ] || [ -z "$AGE_RECIPIENT" ]; then
+            echo "::notice::Backup secrets are not set yet; nothing backed up."
+            exit 0
+          fi
+          name="db-backups/$(date -u +%Y-%m-%dT%H%MZ).dump.age"
+          # Custom format (-Fc): compressed, restorable table by table with pg_restore
+          /usr/lib/postgresql/17/bin/pg_dump --format=custom --no-owner --no-privileges \
+            "$DATABASE_URL" | age --encrypt --recipient "$AGE_RECIPIENT" > backup.dump.age
+          test -s backup.dump.age
+          aws s3 cp backup.dump.age "s3://$R2_BUCKET/$name" --endpoint-url "$R2_ENDPOINT" --only-show-errors
+          echo "Uploaded $name ($(du -h backup.dump.age | cut -f1))"
+
+          # Keep the newest $KEEP dumps (names sort by date)
+          aws s3 ls "s3://$R2_BUCKET/db-backups/" --endpoint-url "$R2_ENDPOINT" \
+            | awk '{print $4}' | grep '\.dump\.age$' | sort | head -n -"$KEEP" \
+            | while read -r old; do
+                aws s3 rm "s3://$R2_BUCKET/db-backups/$old" --endpoint-url "$R2_ENDPOINT" --only-show-errors
+                echo "Deleted old backup $old"
+              done
