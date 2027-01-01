@@ -7,9 +7,11 @@
   "paths": {
     "/health": {
       "get": {
-        "tags": ["health"],
+        "tags": [
+          "health"
+        ],
         "summary": "Health",
-        "description": "Check every external service. 200 if all are ok, 503 otherwise.",
+        "description": "Every external service's status (cached 30 s). 200 if all are ok, 503 otherwise.",
         "operationId": "health_health_get",
         "responses": {
           "200": {
@@ -37,7 +39,9 @@
     },
     "/jobs/ping": {
       "post": {
-        "tags": ["jobs"],
+        "tags": [
+          "jobs"
+        ],
         "summary": "Start Ping",
         "description": "Queue the ping task. 202 = accepted, not finished.",
         "operationId": "start_ping_jobs_ping_post",
@@ -85,7 +89,9 @@
     },
     "/jobs/{job_id}": {
       "get": {
-        "tags": ["jobs"],
+        "tags": [
+          "jobs"
+        ],
         "summary": "Get Job",
         "operationId": "get_job_jobs__job_id__get",
         "parameters": [
@@ -141,7 +147,9 @@
     },
     "/learn": {
       "post": {
-        "tags": ["learn"],
+        "tags": [
+          "learn"
+        ],
         "summary": "Learn",
         "operationId": "learn_learn_post",
         "parameters": [
@@ -198,7 +206,9 @@
     },
     "/me/project": {
       "get": {
-        "tags": ["me"],
+        "tags": [
+          "me"
+        ],
         "summary": "Get Own Project",
         "operationId": "get_own_project_me_project_get",
         "parameters": [
@@ -245,7 +255,9 @@
     },
     "/me/jira": {
       "put": {
-        "tags": ["me"],
+        "tags": [
+          "me"
+        ],
         "summary": "Connect Jira",
         "operationId": "connect_jira_me_jira_put",
         "parameters": [
@@ -302,7 +314,9 @@
     },
     "/me/github": {
       "put": {
-        "tags": ["me"],
+        "tags": [
+          "me"
+        ],
         "summary": "Connect Github",
         "operationId": "connect_github_me_github_put",
         "parameters": [
@@ -359,7 +373,9 @@
     },
     "/me/{kind}": {
       "delete": {
-        "tags": ["me"],
+        "tags": [
+          "me"
+        ],
         "summary": "Disconnect Integration",
         "description": "Delete our copy of the token. 404 if that wasn't connected.",
         "operationId": "disconnect_integration_me__kind__delete",
@@ -408,7 +424,9 @@
     },
     "/me/credits": {
       "get": {
-        "tags": ["me"],
+        "tags": [
+          "me"
+        ],
         "summary": "Credits",
         "operationId": "credits_me_credits_get",
         "parameters": [
@@ -455,7 +473,9 @@
     },
     "/project": {
       "get": {
-        "tags": ["project"],
+        "tags": [
+          "project"
+        ],
         "summary": "Get Project",
         "operationId": "get_project_project_get",
         "parameters": [
@@ -502,7 +522,9 @@
     },
     "/recordings/{token}/{name}": {
       "get": {
-        "tags": ["recordings"],
+        "tags": [
+          "recordings"
+        ],
         "summary": "Recording",
         "description": "One test's video. Answers byte ranges, which browsers need to seek (and Safari\nneeds to play at all).",
         "operationId": "recording_recordings__token___name__get",
@@ -572,7 +594,9 @@
     },
     "/runs": {
       "post": {
-        "tags": ["runs"],
+        "tags": [
+          "runs"
+        ],
         "summary": "Start Run",
         "description": "Queue a run of an existing ticket. 202 = accepted, not finished. Each run uses one\nof the account's free runs (403 when none are left), and a ticket already running\ngets 409. On the user's own project, the ticket must be in their Jira project, and\ntheir runs share a daily budget (429 past it). On the demo, a ticket can be run only\nby the account that wrote it (POST /runs/new); the owner may run any.",
         "operationId": "start_run_runs_post",
@@ -628,7 +652,9 @@
         }
       },
       "get": {
-        "tags": ["runs"],
+        "tags": [
+          "runs"
+        ],
         "summary": "Recent Runs",
         "description": "The user's latest runs, newest first: their own projects', and the demo runs they\nstarted.",
         "operationId": "recent_runs_runs_get",
@@ -680,7 +706,9 @@
     },
     "/runs/new": {
       "post": {
-        "tags": ["runs"],
+        "tags": [
+          "runs"
+        ],
         "summary": "New Ticket Run",
         "description": "Write a new ticket on the demo project and run it. The ticket, its run and its pull\nrequest are this account's alone. Uses one free run (403 when none are left).",
         "operationId": "new_ticket_run_runs_new_post",
@@ -738,7 +766,9 @@
     },
     "/runs/{ticket}/events": {
       "get": {
-        "tags": ["runs"],
+        "tags": [
+          "runs"
+        ],
         "summary": "Run Events",
         "description": "A ticket's run timeline, for the live run window. Poll with `after` = the last\nevent id you have, and only newer events come back.",
         "operationId": "run_events_runs__ticket__events_get",
@@ -824,7 +854,9 @@
     },
     "/runs/{ticket}/plan-decision": {
       "post": {
-        "tags": ["runs"],
+        "tags": [
+          "runs"
+        ],
         "summary": "Decide Plan",
         "description": "Answer a run paused for plan approval: approve, revise (with feedback) or reject.\nThe job's result is \"not_waiting\" if no plan was waiting.",
         "operationId": "decide_plan_runs__ticket__plan_decision_post",
@@ -929,7 +961,10 @@
           }
         },
         "type": "object",
-        "required": ["left", "total"],
+        "required": [
+          "left",
+          "total"
+        ],
         "title": "Credits",
         "description": "How many more runs this account may start; left is None for the owner (no limit)."
       },
@@ -966,7 +1001,13 @@
           }
         },
         "type": "object",
-        "required": ["id", "kind", "data", "agent_run_id", "created_at"],
+        "required": [
+          "id",
+          "kind",
+          "data",
+          "agent_run_id",
+          "created_at"
+        ],
         "title": "EventOut"
       },
       "GitHubConnect": {
@@ -986,7 +1027,10 @@
           }
         },
         "type": "object",
-        "required": ["token", "repo"],
+        "required": [
+          "token",
+          "repo"
+        ],
         "title": "GitHubConnect"
       },
       "GitHubConnection": {
@@ -1006,7 +1050,11 @@
           }
         },
         "type": "object",
-        "required": ["login", "repo", "connected_at"],
+        "required": [
+          "login",
+          "repo",
+          "connected_at"
+        ],
         "title": "GitHubConnection"
       },
       "HTTPValidationError": {
@@ -1026,7 +1074,10 @@
         "properties": {
           "status": {
             "type": "string",
-            "enum": ["ok", "degraded"],
+            "enum": [
+              "ok",
+              "degraded"
+            ],
             "title": "Status"
           },
           "services": {
@@ -1038,12 +1089,18 @@
           }
         },
         "type": "object",
-        "required": ["status", "services"],
+        "required": [
+          "status",
+          "services"
+        ],
         "title": "HealthReport"
       },
       "IntegrationKind": {
         "type": "string",
-        "enum": ["jira", "github"],
+        "enum": [
+          "jira",
+          "github"
+        ],
         "title": "IntegrationKind"
       },
       "JiraConnect": {
@@ -1073,7 +1130,12 @@
           }
         },
         "type": "object",
-        "required": ["site", "email", "api_token", "project_key"],
+        "required": [
+          "site",
+          "email",
+          "api_token",
+          "project_key"
+        ],
         "title": "JiraConnect"
       },
       "JiraConnection": {
@@ -1097,7 +1159,12 @@
           }
         },
         "type": "object",
-        "required": ["site", "email", "project_key", "connected_at"],
+        "required": [
+          "site",
+          "email",
+          "project_key",
+          "connected_at"
+        ],
         "title": "JiraConnection"
       },
       "JobStarted": {
@@ -1108,7 +1175,9 @@
           }
         },
         "type": "object",
-        "required": ["job_id"],
+        "required": [
+          "job_id"
+        ],
         "title": "JobStarted"
       },
       "JobStatus": {
@@ -1119,7 +1188,13 @@
           },
           "status": {
             "type": "string",
-            "enum": ["PENDING", "STARTED", "RETRY", "FAILURE", "SUCCESS"],
+            "enum": [
+              "PENDING",
+              "STARTED",
+              "RETRY",
+              "FAILURE",
+              "SUCCESS"
+            ],
             "title": "Status"
           },
           "result": {
@@ -1127,7 +1202,10 @@
           }
         },
         "type": "object",
-        "required": ["job_id", "status"],
+        "required": [
+          "job_id",
+          "status"
+        ],
         "title": "JobStatus"
       },
       "LearnRequest": {
@@ -1140,7 +1218,9 @@
           }
         },
         "type": "object",
-        "required": ["pr"],
+        "required": [
+          "pr"
+        ],
         "title": "LearnRequest"
       },
       "NewTicketRequest": {
@@ -1170,7 +1250,10 @@
           }
         },
         "type": "object",
-        "required": ["title", "details"],
+        "required": [
+          "title",
+          "details"
+        ],
         "title": "NewTicketRequest",
         "description": "A change to the demo app, described the way you'd write a ticket."
       },
@@ -1217,14 +1300,24 @@
           }
         },
         "type": "object",
-        "required": ["available", "jira", "github", "project_id", "ready"],
+        "required": [
+          "available",
+          "jira",
+          "github",
+          "project_id",
+          "ready"
+        ],
         "title": "OwnProject"
       },
       "PlanDecision": {
         "properties": {
           "decision": {
             "type": "string",
-            "enum": ["approve", "revise", "reject"],
+            "enum": [
+              "approve",
+              "revise",
+              "reject"
+            ],
             "title": "Decision"
           },
           "feedback": {
@@ -1236,7 +1329,9 @@
         },
         "additionalProperties": false,
         "type": "object",
-        "required": ["decision"],
+        "required": [
+          "decision"
+        ],
         "title": "PlanDecision",
         "description": "A human's answer to a paused plan."
       },
@@ -1299,7 +1394,13 @@
           }
         },
         "type": "object",
-        "required": ["repo", "repo_url", "jira_site", "jira_project", "board_url"],
+        "required": [
+          "repo",
+          "repo_url",
+          "jira_site",
+          "jira_project",
+          "board_url"
+        ],
         "title": "ProjectLinks",
         "description": "Where a run's work lives, so the run window can link to it."
       },
@@ -1334,7 +1435,9 @@
           }
         },
         "type": "object",
-        "required": ["ticket"],
+        "required": [
+          "ticket"
+        ],
         "title": "RunRequest"
       },
       "RunSummary": {
@@ -1491,7 +1594,11 @@
         "properties": {
           "status": {
             "type": "string",
-            "enum": ["ok", "error", "not_configured"],
+            "enum": [
+              "ok",
+              "error",
+              "not_configured"
+            ],
             "title": "Status"
           },
           "detail": {
@@ -1507,7 +1614,9 @@
           }
         },
         "type": "object",
-        "required": ["status"],
+        "required": [
+          "status"
+        ],
         "title": "ServiceStatus"
       },
       "TicketStarted": {
@@ -1522,7 +1631,10 @@
           }
         },
         "type": "object",
-        "required": ["job_id", "ticket"],
+        "required": [
+          "job_id",
+          "ticket"
+        ],
         "title": "TicketStarted"
       },
       "ValidationError": {
@@ -1558,7 +1670,11 @@
           }
         },
         "type": "object",
-        "required": ["loc", "msg", "type"],
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
         "title": "ValidationError"
       }
     }
