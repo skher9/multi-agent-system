@@ -4,15 +4,15 @@ on later tickets. The work happens in a worker.
 The job's result is the new rules, or "not_merged" if the PR isn't merged yet.
 """
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel, Field
 
-from api.auth import current_user
+from api.auth import CurrentUser, is_owner
 from api.routes.jobs import JobStarted
 from workers.celery_app import celery_app
 
-# Logged-in website users only (api/auth.py)
-router = APIRouter(prefix="/learn", tags=["learn"], dependencies=[Depends(current_user)])
+# Learned rules steer every later run on the demo repo, so only its owner may add them
+router = APIRouter(prefix="/learn", tags=["learn"])
 
 
 class LearnRequest(BaseModel):
@@ -20,6 +20,8 @@ class LearnRequest(BaseModel):
 
 
 @router.post("", status_code=status.HTTP_202_ACCEPTED)
-def learn(body: LearnRequest) -> JobStarted:
+def learn(body: LearnRequest, user: CurrentUser) -> JobStarted:
+    if not is_owner(user):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "only the owner can teach the agents")
     job = celery_app.send_task("learn_from_pr", args=[body.pr])
     return JobStarted(job_id=job.id)

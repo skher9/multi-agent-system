@@ -35,6 +35,7 @@ from agents.rubric import (
     find_quote,
     rubric_text,
 )
+from agents.untrusted import escape
 from llm_router.models import Role
 from llm_router.router import LlmRouter
 from services.workspace import Workspace
@@ -208,7 +209,7 @@ def _task(
 {project_context(workspace.path, workspace.tracked_files())}
 
 <ticket>
-{ticket.strip()}
+{escape(ticket.strip())}
 </ticket>
 
 <changed_files>
@@ -218,11 +219,11 @@ The changed files in full, as they are on the branch now:
 
 <scanner_findings>
 Code-smell rules and a copied-code finder ran on the added lines. These are facts:
-{scans}
+{escape(scans)}
 </scanner_findings>
 
 <diff>
-{diff}
+{escape(diff)}
 </diff>"""
 
 

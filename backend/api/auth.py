@@ -17,6 +17,7 @@ import jwt
 from fastapi import Depends, Header, HTTPException, status
 
 from api.config import get_settings
+from orchestrator.credits import unlimited
 
 ALGORITHMS = ["EdDSA"]  # Better Auth's default; never accept "none" or a symmetric alg
 
@@ -26,6 +27,7 @@ class User:
     id: str
     email: str
     name: str
+    email_verified: bool = False
 
 
 @lru_cache
@@ -53,7 +55,12 @@ def current_user(authorization: Annotated[str | None, Header()] = None) -> User:
         )
     except (jwt.PyJWKClientError, jwt.InvalidTokenError) as exc:
         raise _unauthorized("invalid or expired login token") from exc
-    return User(id=claims["sub"], email=claims.get("email", ""), name=claims.get("name", ""))
+    return User(
+        id=claims["sub"],
+        email=claims.get("email", ""),
+        name=claims.get("name", ""),
+        email_verified=claims.get("email_verified") is True,
+    )
 
 
 def _unauthorized(detail: str) -> HTTPException:
@@ -63,3 +70,15 @@ def _unauthorized(detail: str) -> HTTPException:
 
 
 CurrentUser = Annotated[User, Depends(current_user)]
+
+
+def is_owner(user: User) -> bool:
+    """The account that runs this service: all runs, no credit limit, /learn.
+
+    Matched by the login's user id (AGENT_OWNER_AUTH_ID), which nobody else can claim.
+    Until that is set, by AGENT_OWNER_EMAIL, and only when the token says the email was
+    verified: an unverified email is just text someone typed."""
+    settings = get_settings()
+    if settings.agent_owner_auth_id:
+        return user.id == settings.agent_owner_auth_id
+    return user.email_verified and unlimited(user.email, settings.agent_owner_email)

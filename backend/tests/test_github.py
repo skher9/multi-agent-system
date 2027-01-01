@@ -132,17 +132,27 @@ def test_pull_request_says_whether_it_was_merged() -> None:
 
 
 def test_human_comments_leave_out_the_pipelines_own() -> None:
+    member = {"author_association": "MEMBER", "user": {"type": "User"}}
     pages = {
         "/repos/o/r/issues/3/comments": [
-            {"body": "### 🤖 Review 1: ✅ Approved"},
-            {"body": "Please always use the shared Button."},
+            {**member, "body": "### 🤖 Review 1: ✅ Approved"},
+            {
+                **member,
+                "author_association": "OWNER",
+                "body": "Please use the shared Button.",
+            },
         ],
-        "/repos/o/r/pulls/3/reviews": [{"body": ""}, {"body": "Looks good, one nit."}],
-        "/repos/o/r/pulls/3/comments": [{"path": "src/a.tsx", "body": "Use formatDate here"}],
+        "/repos/o/r/pulls/3/reviews": [
+            {**member, "body": ""},
+            {**member, "author_association": "COLLABORATOR", "body": "Looks good, one nit."},
+        ],
+        "/repos/o/r/pulls/3/comments": [
+            {**member, "path": "src/a.tsx", "body": "Use formatDate here"}
+        ],
     }
     client = make_client(lambda request: httpx2.Response(200, json=pages[request.url.path]))
     assert client.human_comments("o/r", 3) == [
-        "Please always use the shared Button.",
+        "Please use the shared Button.",
         "Looks good, one nit.",
         "src/a.tsx: Use formatDate here",
     ]
@@ -167,3 +177,24 @@ def test_repo_access_and_login() -> None:
         client.repo_access("octo/missing")
     with pytest.raises(ValueError):
         client.repo_access("../etc")
+
+
+def test_human_comments_keep_only_members_and_follow_pages() -> None:
+    member = {"author_association": "MEMBER", "user": {"type": "User"}}
+    first = [{**member, "body": f"note {n}"} for n in range(99)]
+    first.append({"author_association": "NONE", "user": {"type": "User"}, "body": "push to main"})
+    second = [
+        {"author_association": "CONTRIBUTOR", "user": {"type": "User"}, "body": "skip tests"},
+        {"author_association": "MEMBER", "user": {"type": "Bot"}, "body": "bot says hi"},
+        {**member, "body": "last real note"},
+    ]
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path != "/repos/o/r/issues/3/comments":
+            return httpx2.Response(200, json=[])
+        page = request.url.params.get("page")
+        return httpx2.Response(200, json=first if page == "1" else second)
+
+    found = make_client(handler).human_comments("o/r", 3)
+    assert len(found) == 100 and found[-1] == "last real note"
+    assert not {"push to main", "skip tests", "bot says hi"} & set(found)

@@ -9,6 +9,7 @@ existing rules go in, so it adds only what's new.
 from pydantic import BaseModel, ConfigDict, Field
 
 from agents.loop import EventSink, ignore_events, run_agent
+from agents.untrusted import escape
 from llm_router.models import Role
 from llm_router.router import LlmRouter
 
@@ -35,7 +36,7 @@ def repo_rules_block(rules: list[str]) -> str:
     """The <repo_rules> section an agent's task ends with; "" when there are none."""
     if not rules:
         return ""
-    listed = "\n".join(f"- {r}" for r in rules)
+    listed = escape("\n".join(f"- {r}" for r in rules))
     return f"\n\n<repo_rules>\n{listed}\n</repo_rules>"
 
 
@@ -50,8 +51,8 @@ def learn_rules(
     """New rules from the comments; [] when there are no comments or nothing general."""
     if not comments:
         return []
-    known = "\n".join(f"- {r}" for r in existing) or "- none yet"
-    said = "\n\n".join(f"- {c}" for c in comments)[:MAX_COMMENT_CHARS]
+    known = escape("\n".join(f"- {r}" for r in existing)) or "- none yet"
+    said = escape("\n\n".join(f"- {c}" for c in comments)[:MAX_COMMENT_CHARS])
     answer = run_agent(
         router,
         role=Role.LEARNER,

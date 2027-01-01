@@ -29,6 +29,7 @@ from agents.project_context import file_blocks, project_context
 from agents.repo_tools import TEST_FILE, RepoTools, tool_definitions
 from agents.reviewer import Review
 from agents.ticket_reader import TicketSpec
+from agents.untrusted import escape
 from db.models import EventKind
 from llm_router.models import Role
 from llm_router.router import LlmRouter
@@ -196,14 +197,17 @@ def _task(spec: TicketSpec, plan: Plan, root: Path, tracked: list[str]) -> str:
     assumptions = "\n".join(f"- {a}" for a in plan.assumptions)
     dependencies = "\n".join(f"- {d.package}: {d.why}" for d in plan.dependencies)
     subtasks = "\n".join(f"- [{s.area}] {s.title}: {s.description}" for s in plan.subtasks)
+    criteria, requirements, changes = escape(criteria), escape(requirements), escape(changes)
+    conventions, assumptions = escape(conventions), escape(assumptions)
+    dependencies, subtasks = escape(dependencies), escape(subtasks)
     return f"""\
 {project_context(root, tracked)}
 
 {plan_files(root, plan)}
 
 <ticket>
-Title: {spec.title}
-Summary: {spec.summary}
+Title: {escape(spec.title)}
+Summary: {escape(spec.summary)}
 Requirements:
 {requirements}
 Acceptance criteria:
@@ -211,7 +215,7 @@ Acceptance criteria:
 </ticket>
 
 <plan>
-Notes on the code: {plan.notes}
+Notes on the code: {escape(plan.notes)}
 Changes:
 {changes}
 Conventions to follow:
@@ -223,14 +227,14 @@ New dependencies allowed:
 Subtasks:
 {subtasks}
 BE/FE contract:
-{plan.contract or "- none"}
+{escape(plan.contract) or "- none"}
 </plan>"""
 
 
 def _earlier_task(earlier: list[str]) -> str:
     if not earlier:
         return ""
-    done = "\n\n".join(earlier)
+    done = escape("\n\n".join(earlier))
     return f"""
 
 <earlier_subtasks>
@@ -251,6 +255,7 @@ Its files:
 
 def _review_task(review: Review) -> str:
     comments = "\n".join(f"- {i.path}: {i.problem} Fix: {i.fix}" for i in review.issues)
+    comments = escape(comments)
     return f"""
 
 Your subtask: the plan is already built on this branch. Address every review comment.
@@ -261,7 +266,7 @@ Your subtask: the plan is already built on this branch. Address every review com
 
 
 def _failures_task(failures: list[str]) -> str:
-    report = "\n\n".join(failures)[-MAX_CHECK_OUTPUT_CHARS:]
+    report = escape("\n\n".join(failures)[-MAX_CHECK_OUTPUT_CHARS:])
     return f"""
 
 Your subtask: the plan is already built on this branch, but the final checks failed. Fix

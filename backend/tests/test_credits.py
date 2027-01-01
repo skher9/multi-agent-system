@@ -78,7 +78,7 @@ def test_the_owner_has_no_limit(
     queue: list[str],
     factory: sessionmaker[Session],  # noqa: F811
 ) -> None:
-    owner = User(id=users[0].id, email="Owner@Example.com", name="Owner")
+    owner = User(id=users[0].id, email="Owner@Example.com", name="Owner", email_verified=True)
     act_as(owner)
     for n in range(3):
         assert client.post("/runs", json={"ticket": f"KAN-{n + 1}"}).status_code == 202

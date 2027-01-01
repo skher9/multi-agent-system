@@ -129,7 +129,12 @@ def test_someone_elses_demo_run_is_invisible(
         monkeypatch.setattr(celery_app, "send_task", lambda *a, **k: pytest.fail("queued"))
         assert client.post(f"/runs/{key}/plan-decision", json=decision).status_code == 404
 
-        owner = WebUser(id=stranger.id, email=get_settings().agent_owner_email or "", name="O")
+        owner = WebUser(
+            id=stranger.id,
+            email=get_settings().agent_owner_email or "",
+            name="O",
+            email_verified=True,
+        )
         app.dependency_overrides[current_user] = lambda: owner  # the owner sees every demo run
         assert key in [r["ticket"] for r in client.get("/runs").json()]
         monkeypatch.setattr(celery_app, "send_task", lambda *a, **k: SimpleNamespace(id="j"))

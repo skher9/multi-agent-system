@@ -6,8 +6,9 @@ keys) into every agent prompt. So every host-side read or write of a repo file g
 through here:
 
 - confine() resolves the path (following symlinks and "..") and refuses anything that
-  lands outside the repo, in .git, or in a .env file. The rules run on the resolved
-  path, so an in-repo link such as `notes -> .git/config` is refused too.
+  lands outside the repo, in .git, or in a secrets file (.env, .npmrc, *.pem, ...). The
+  rules run on the resolved path, so an in-repo link such as `notes -> .git/config` is
+  refused too.
 - read_text() / read_bytes() then open the resolved path without following a final
   symlink and only if it is a regular file. That closes the gap where a link is swapped
   in between the check and the open, and keeps a FIFO from hanging the worker.
@@ -28,7 +29,7 @@ class OutsideRepo(ValueError):
 
 def confine(root: Path, rel: str) -> Path:
     """The real path of `rel` inside `root`; raises OutsideRepo if it's outside, in .git,
-    or a secret (.env) file. The file itself need not exist (for writes)."""
+    or a secrets file (see off_limits). The file itself need not exist (for writes)."""
     base = root.resolve()
     path = (base / rel).resolve()
     if not path.is_relative_to(base):
@@ -36,9 +37,23 @@ def confine(root: Path, rel: str) -> Path:
     parts = path.relative_to(base).parts
     if parts and parts[0] == ".git":
         raise OutsideRepo("the .git folder is off limits")
-    if any(p == ".env" or (p.startswith(".env.") and p != ".env.example") for p in parts):
-        raise OutsideRepo("secret files (.env) are off limits")
+    if off_limits(parts):
+        raise OutsideRepo("secret files (.env, keys, credentials) are off limits")
     return path
+
+
+SECRET_NAMES = {".env", ".envrc", ".npmrc", ".netrc", ".dev.vars", ".pgpass"}
+SECRET_SUFFIXES = (".pem", ".key")
+
+
+def off_limits(parts: tuple[str, ...]) -> bool:
+    """True if any part of a repo-relative path names a secrets file (any case)."""
+    for part in (p.lower() for p in parts):
+        if part in SECRET_NAMES or part.endswith(SECRET_SUFFIXES):
+            return True
+        if part.startswith(".env.") and part != ".env.example":
+            return True
+    return False
 
 
 def read_bytes(root: Path, rel: str) -> bytes:

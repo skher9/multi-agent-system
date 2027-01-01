@@ -103,8 +103,13 @@ export const auth = betterAuth({
   plugins: [
     jwt({
       jwt: {
-        // Only what the API needs; the default puts the whole user in the token
-        definePayload: ({ user }) => ({ email: user.email, name: user.name }),
+        // Only what the API needs; the default puts the whole user in the token.
+        // email_verified: the API trusts an email only when the provider proved it.
+        definePayload: ({ user }) => ({
+          email: user.email,
+          email_verified: user.emailVerified,
+          name: user.name,
+        }),
       },
     }),
     nextCookies(), // must stay last: sets cookies from server actions

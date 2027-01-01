@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from agents import recordings, repo_paths, skills
 from agents.project_context import context_files
+from agents.redact import redact
 from services import sandbox_e2b
 from services.sandbox import SandboxLimits
 from services.workspace import Workspace
@@ -76,7 +77,7 @@ class ListFiles(ToolArgs):
 class Search(ToolArgs):
     """Find lines containing some exact text, across all files under a path."""
 
-    text: str = Field(description="Exact text to find (case-sensitive, not a regex)")
+    text: str = Field(min_length=1, description="Exact text to find (case-sensitive, not a regex)")
     path: str = Field(default=".", description="Folder or file to search in")
 
 
@@ -219,15 +220,16 @@ class RepoTools:
             return f"ERROR: bad arguments for {name}: {exc}"
         self._calls += 1
         try:
-            return self._handlers[name](args)
+            result = self._handlers[name](args)
         except ToolError as exc:
-            return f"ERROR: {exc}"
+            result = f"ERROR: {exc}"
+        return redact(result)  # a key in a file or a command's output never reaches a prompt
 
     # --- Paths -------------------------------------------------------------
 
     def _resolve(self, rel: str) -> Path:
         """Turn a model-given path into a real path, refusing anything outside the repo,
-        in .git or a .env file (see repo_paths.confine)."""
+        in .git or a secrets file (see repo_paths.confine)."""
         try:
             return repo_paths.confine(self._root, rel)
         except repo_paths.OutsideRepo as exc:
@@ -247,6 +249,8 @@ class RepoTools:
                 continue
             if not path.resolve().is_relative_to(self._root):
                 continue  # a link out of the repo: neither list nor search it
+            if repo_paths.off_limits(path.relative_to(self._root).parts):
+                continue  # .env and other secrets files
             found.append(path)
         return found
 

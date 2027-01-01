@@ -32,6 +32,7 @@ from agents.planner import Plan
 from agents.recordings import BrowserTest
 from agents.repo_tools import READ_ONLY_TOOLS, TOOL_ARGS, RepoTools, definitions
 from agents.ticket_reader import TicketSpec
+from agents.untrusted import escape
 from db.models import EventKind
 from llm_router.models import Role
 from llm_router.router import LlmRouter
@@ -354,10 +355,11 @@ def _cell(text: str) -> str:
 def _task(spec: TicketSpec, plan: Plan) -> str:
     criteria = "\n".join(f"{n}. {c}" for n, c in enumerate(spec.acceptance_criteria, 1))
     changes = "\n".join(f"- {c.action} {c.path}: {c.what}" for c in plan.changes)
+    criteria, changes = escape(criteria), escape(changes)
     return f"""\
 <ticket>
-Title: {spec.title}
-Summary: {spec.summary}
+Title: {escape(spec.title)}
+Summary: {escape(spec.summary)}
 Acceptance criteria:
 {criteria}
 </ticket>

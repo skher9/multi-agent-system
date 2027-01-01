@@ -17,6 +17,7 @@ import json
 from pathlib import Path
 
 from agents import repo_paths, skills
+from agents.untrusted import attr, block, escape
 
 # Small files that describe the project rather than implement it
 CONTEXT_FILES = (
@@ -56,11 +57,11 @@ def project_context(root: Path, tracked_files: list[str]) -> str:
             continue  # changed since context_files() looked
         if len(text) > MAX_FILE_CHARS:
             text = text[:MAX_FILE_CHARS] + f"\n... (cut; read_file {name} for the rest)"
-        parts.append(f'<file path="{name}">\n{text.strip()}\n</file>')
+        parts.append(f'<file path="{name}">\n{escape(text.strip())}\n</file>')
     tree = "\n".join(tracked_files[:MAX_TREE_FILES])
     if len(tracked_files) > MAX_TREE_FILES:
         tree += f"\n... ({len(tracked_files) - MAX_TREE_FILES} more; use list_files)"
-    parts.append(f"<file_tree>\n{tree}\n</file_tree>")
+    parts.append(f"<file_tree>\n{escape(tree)}\n</file_tree>")
     if catalog := skills.catalog(root):
         parts.append(catalog)
     parts.append("</project_context>")
@@ -76,7 +77,7 @@ def _stack(root: Path) -> str:
     try:
         data = json.loads(text)
     except json.JSONDecodeError:
-        return f'<file path="package.json">\n{text[:MAX_FILE_CHARS]}\n</file>'
+        return f'<file path="package.json">\n{escape(text[:MAX_FILE_CHARS])}\n</file>'
     lines = [f"Package manager: {data.get('packageManager', 'see lockfile')}"]
     scripts = data.get("scripts") or {}
     if scripts:
@@ -86,7 +87,7 @@ def _stack(root: Path) -> str:
         packages = data.get(field) or {}
         if packages:
             lines.append(f"{field}: " + ", ".join(f"{n}@{v}" for n, v in packages.items()))
-    return "<stack>\n" + "\n".join(lines) + "\n</stack>"
+    return block("stack", "\n".join(lines))
 
 
 MAX_HANDOFF_CHARS = 40_000  # all handed-over files together (~10k tokens)
@@ -103,8 +104,8 @@ def file_blocks(root: Path, paths: list[str]) -> str:
         except (repo_paths.OutsideRepo, OSError, UnicodeDecodeError):
             continue
         if used + len(text) > MAX_HANDOFF_CHARS:
-            blocks.append(f'<file path="{rel}">(too long to include; read_file it)</file>')
+            blocks.append(f'<file path="{attr(rel)}">(too long to include; read_file it)</file>')
             continue
         used += len(text)
-        blocks.append(f'<file path="{rel}">\n{text.rstrip()}\n</file>')
+        blocks.append(f'<file path="{attr(rel)}">\n{escape(text.rstrip())}\n</file>')
     return "\n".join(blocks)

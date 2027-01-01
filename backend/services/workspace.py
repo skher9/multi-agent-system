@@ -9,12 +9,13 @@ through command-line arguments (visible to other processes) or .git/config (on d
 """
 
 import base64
+import json
 import os
 import re
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -42,6 +43,17 @@ GIT_TIMEOUT_SECONDS = 120
 
 class GitError(Exception):
     pass
+
+
+class SensitiveChangeError(GitError):
+    """An agent's commit touches files that run with the repo's secrets or change how
+    it installs (CI workflows, submodules, npm config, package.json scripts)."""
+
+
+# Files that run in the repo owner's CI, or change what git or npm fetch and run. An
+# injected instruction could add a workflow that sends the repo's secrets away.
+SENSITIVE_PREFIXES = (".github/",)
+SENSITIVE_FILES = {".gitmodules", ".gitattributes", ".npmrc", ".yarnrc.yml", ".pnpmfile.cjs"}
 
 
 @dataclass(frozen=True)
@@ -140,17 +152,53 @@ class Workspace:
         self._git("reset", "--hard", "--quiet")
         self._git("clean", "-d", "--force", "--quiet")
 
-    def commit_all(self, message: str, author: GitIdentity) -> str | None:
-        """Commit every change; return the new commit's sha, or None if nothing changed."""
+    def commit_all(
+        self, message: str, author: GitIdentity, *, allowed: Collection[str] = ()
+    ) -> str | None:
+        """Commit every change; return the new commit's sha, or None if nothing changed.
+
+        Raises SensitiveChangeError (nothing committed) if the change touches a sensitive
+        file (SENSITIVE_*, or package.json's scripts) that isn't in `allowed`: the paths
+        the plan the person approved names."""
         self._git("add", "--all")
         if not self._git("status", "--porcelain").strip():
             return None
+        refused = [p for p in self._sensitive_staged() if p not in allowed]
+        if refused:
+            self._git("reset", "--quiet")  # unstage; the files stay for a person to see
+            raise SensitiveChangeError(
+                "agents may not commit changes to " + ", ".join(refused) + " unless the "
+                "approved plan lists them"
+            )
         self._git(
             "-c", f"user.name={author.name}",
             "-c", f"user.email={author.email}",
             "commit", "--quiet", "--no-verify", "-m", message,
         )  # fmt: skip
         return self.head_sha()
+
+    def _sensitive_staged(self) -> list[str]:
+        staged = self._git("diff", "--cached", "--name-only", "--no-renames", "-z").split("\0")
+        found = [
+            p
+            for p in staged
+            if p and (p.startswith(SENSITIVE_PREFIXES) or p.rsplit("/", 1)[-1] in SENSITIVE_FILES)
+        ]
+        if "package.json" in staged and self._scripts("HEAD") != self._scripts(""):
+            found.append("package.json scripts")
+        return found
+
+    def _scripts(self, rev: str) -> object:
+        """package.json's scripts at a commit ("" = the staged version); None if absent."""
+        try:
+            text = self._git("show", f"{rev}:package.json")
+        except GitError:
+            return None
+        try:
+            data = json.loads(text)
+        except json.JSONDecodeError:
+            return text  # unreadable: any change counts
+        return data.get("scripts") if isinstance(data, dict) else data
 
     def push(self, branch: str, *, replace: bool = False) -> None:
         """Push HEAD to a branch. replace=True overwrites the branch (the "+" refspec):
