@@ -20,6 +20,7 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from agents import repo_paths
 from agents.learner import repo_rules_block
 from agents.loop import EventSink, ignore_events, run_agent
 from agents.planner import Plan
@@ -198,8 +199,8 @@ def _checked_review(criteria_count: int, root: Path) -> type[Review]:
                 if not issue.quote.strip():
                     continue  # about something missing: nothing to quote
                 try:
-                    text = (root / issue.path).read_text()
-                except (OSError, UnicodeDecodeError):
+                    text = repo_paths.read_text(root, issue.path)
+                except (repo_paths.OutsideRepo, OSError, UnicodeDecodeError):
                     problems.append(f"{issue.path}: can't be read, so nothing can be quoted")
                     continue
                 issue.line = find_quote(text, issue.quote)

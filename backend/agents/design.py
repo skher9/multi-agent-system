@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from agents import repo_paths
 from services.figma import FigmaClient, FigmaError, FigmaFrame, FigmaLink
 
 ASSET_DIR = "public/figma"  # Next.js serves public/ at the site root
@@ -124,12 +125,10 @@ def _export_assets(
     walk(document)
     out = _Assets()
     used: set[str] = set()
-    target = root / ASSET_DIR
     if icon_nodes:
         for node_id, url in client.render(file_key, list(icon_nodes), "svg").items():
             path = _unique(f"{ASSET_DIR}/{_slug(icon_nodes[node_id])}", "svg", used)
-            target.mkdir(parents=True, exist_ok=True)
-            (root / path).write_bytes(client.download(url))
+            _write_asset(root, path, client.download(url))
             out.icons[node_id] = path
     if image_refs:
         urls = client.image_fills(file_key)
@@ -139,10 +138,23 @@ def _export_assets(
             data = client.download(urls[ref])
             ext = next((e for magic, e in IMAGE_TYPES.items() if data.startswith(magic)), "png")
             path = _unique(f"{ASSET_DIR}/{_slug(name)}", ext, used)
-            target.mkdir(parents=True, exist_ok=True)
-            (root / path).write_bytes(data)
+            _write_asset(root, path, data)
             out.images[ref] = path
     return out
+
+
+def _write_asset(root: Path, rel: str, data: bytes) -> None:
+    """Write one asset inside the repo. A repo whose public/figma (or public) is a link
+    out of the repo is refused, so nothing lands outside it."""
+    try:
+        parent = repo_paths.confine(root, ASSET_DIR)
+        parent.mkdir(parents=True, exist_ok=True)
+        path = repo_paths.confine(root, rel)  # again: mkdir may have followed a new link
+    except repo_paths.OutsideRepo as exc:
+        raise FigmaError(f"can't save design assets: {exc}") from exc
+    if path.parent != parent or path.is_symlink():
+        raise FigmaError(f"can't save design assets: {rel!r} isn't a plain file in {ASSET_DIR}")
+    path.write_bytes(data)
 
 
 def _is_icon(node: dict[str, Any]) -> bool:

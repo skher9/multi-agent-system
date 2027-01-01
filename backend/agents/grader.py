@@ -19,6 +19,7 @@ from typing import Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from agents import repo_paths
 from agents.loop import EventSink, ignore_events, run_agent
 from agents.project_context import file_blocks, project_context
 from agents.quality import QualityFindings
@@ -153,8 +154,8 @@ def _checked_grade(root: Path, changed: set[str]) -> type[Grade]:
                     problems.append(f"{point.path}: not a file this change touched")
                     continue
                 try:
-                    text = (root / point.path).read_text()
-                except (OSError, UnicodeDecodeError):
+                    text = repo_paths.read_text(root, point.path)
+                except (repo_paths.OutsideRepo, OSError, UnicodeDecodeError):
                     problems.append(f"{point.path}: can't be read")
                     continue
                 point.line = find_quote(text, point.quote)
