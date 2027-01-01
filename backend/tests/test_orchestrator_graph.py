@@ -497,3 +497,26 @@ def test_the_plan_comment_links_to_the_run_page() -> None:
     assert "reject it on the run's page: https://site.example/runs/KAN-4" in json.dumps(
         fakes.comments[-1]
     )
+
+
+def test_a_crashed_run_resumes_in_strict_msgpack_mode() -> None:
+    """The checkpointer loads only plain data: a whole run's state round-trips through it,
+    and a checkpoint naming some other Python type isn't imported and called."""
+    from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
+
+    from orchestrator.checkpoints import strict_serde
+
+    fakes = Fakes(READY, fail_posts=1)
+    graph = build_graph(checkpointer=InMemorySaver(serde=strict_serde()))
+    config: RunnableConfig = {"configurable": {"thread_id": "strict"}}
+    with pytest.raises(httpx2.HTTPStatusError):
+        graph.invoke({"ticket_key": "KAN-4"}, config, context=fakes.context)
+    final = graph.invoke(None, config, context=fakes.context)
+    assert final["outcome"] == "ready_to_merge"
+    assert fakes.model_calls == 1
+
+    from agents.quality import QualityFindings  # any importable class stands in for one
+
+    planted = JsonPlusSerializer().dumps_typed(QualityFindings(ran=True))
+    assert JsonPlusSerializer().loads_typed(planted) == QualityFindings(ran=True)  # permissive
+    assert not isinstance(strict_serde().loads_typed(planted), QualityFindings)
