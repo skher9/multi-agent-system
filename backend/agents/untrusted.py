@@ -16,6 +16,8 @@ file, and their edits would stop matching.
 
 import re
 
+from agents.redact import redact
+
 # Every block name the agents' prompts use
 BLOCK_TAGS = (
     "changed_files", "check_failures", "code_graph_report", "conversation", "design",
@@ -36,8 +38,9 @@ def _neutralise(match: re.Match[str]) -> str:
 
 
 def escape(text: str) -> str:
-    """text with every one of our block tags in it made inert."""
-    return _TAG.sub(_neutralise, text)
+    """text with every one of our block tags made inert and token-shaped strings blanked
+    (redact): every untrusted value in a prompt goes through here."""
+    return _TAG.sub(_neutralise, redact(text))
 
 
 def attr(value: str) -> str:

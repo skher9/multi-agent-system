@@ -158,8 +158,8 @@ class Workspace:
         """Commit every change; return the new commit's sha, or None if nothing changed.
 
         Raises SensitiveChangeError (nothing committed) if the change touches a sensitive
-        file (SENSITIVE_*, or package.json's scripts) that isn't in `allowed`: the paths
-        the plan the person approved names."""
+        file (SENSITIVE_*, or a package.json whose scripts changed) that isn't in
+        `allowed`: the paths the plan the person approved names."""
         self._git("add", "--all")
         if not self._git("status", "--porcelain").strip():
             return None
@@ -184,14 +184,17 @@ class Workspace:
             for p in staged
             if p and (p.startswith(SENSITIVE_PREFIXES) or p.rsplit("/", 1)[-1] in SENSITIVE_FILES)
         ]
-        if "package.json" in staged and self._scripts("HEAD") != self._scripts(""):
-            found.append("package.json scripts")
+        # Any package.json (monorepos have several): a changed "scripts" runs on install
+        for path in staged:
+            if path.rsplit("/", 1)[-1] == "package.json" and path not in found:
+                if self._scripts("HEAD", path) != self._scripts("", path):
+                    found.append(path)
         return found
 
-    def _scripts(self, rev: str) -> object:
-        """package.json's scripts at a commit ("" = the staged version); None if absent."""
+    def _scripts(self, rev: str, path: str) -> object:
+        """A package.json's scripts at a commit ("" = the staged version); None if absent."""
         try:
-            text = self._git("show", f"{rev}:package.json")
+            text = self._git("show", f"{rev}:{path}")
         except GitError:
             return None
         try:

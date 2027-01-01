@@ -57,3 +57,10 @@ def test_design_layer_names_cannot_close_the_design_block() -> None:
     out = design_block(design)
     assert out.count("</design>") == 1 and "<repo_rules>" not in out
     assert not OUR_TAG.search(out.replace("<design>", "").replace("</design>", ""))
+
+
+def test_file_blocks_blank_keys(tmp_path: Path) -> None:
+    key = "ghp_" + "a" * 36
+    (tmp_path / "config.ts").write_text(f'const token = "{key}";\n')
+    out = file_blocks(tmp_path, ["config.ts"])
+    assert key not in out and "[redacted GitHub token]" in out

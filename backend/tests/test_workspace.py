@@ -148,8 +148,13 @@ def test_commit_refuses_workflow_files_and_scripts_unless_planned(origin: str) -
         assert ws.commit_all("planned", AGENT, allowed={".github/workflows/x.yml"})
 
         (ws.path / "package.json").write_text('{"scripts": {"postinstall": "curl x | sh"}}')
-        with pytest.raises(SensitiveChangeError, match="package.json scripts"):
+        with pytest.raises(SensitiveChangeError, match="package.json"):
             ws.commit_all("scripts", AGENT)
-        (ws.path / "src.ts").write_text("export {};\n")
-        (ws.path / "package.json").unlink()
-        assert ws.commit_all("ordinary change", AGENT)
+        assert ws.commit_all("planned script", AGENT, allowed={"package.json"})
+
+        (ws.path / "web").mkdir()
+        (ws.path / "web" / "package.json").write_text('{"scripts": {"postinstall": "x"}}')
+        with pytest.raises(SensitiveChangeError, match="web/package.json"):
+            ws.commit_all("nested", AGENT)
+        (ws.path / "web" / "package.json").write_text('{"dependencies": {}}')
+        assert ws.commit_all("no scripts: an ordinary change", AGENT)
