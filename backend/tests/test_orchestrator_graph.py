@@ -96,6 +96,7 @@ class Fakes:
         self._dev_problem = dev_problem
         self._fix_problem = fix_problem
         self.pr_comments: list[str] = []
+        self.relabelled: list[tuple[str, Any]] = []  # (path, body) of label changes
         self._verify_problem = verify_problem
         self._qa_bugs = list(qa_bugs)
 
@@ -109,6 +110,9 @@ class Fakes:
             if request.url.path == "/rest/api/3/issue":
                 self.subtasks.append(json.loads(request.content)["fields"])
                 return httpx2.Response(201, json={"key": f"KAN-{10 + len(self.subtasks)}"})
+            if request.method == "PUT":
+                self.relabelled.append((request.url.path, json.loads(request.content)))
+                return httpx2.Response(204)
             if request.method == "POST":
                 if self._fail_posts > 0:
                     self._fail_posts -= 1
@@ -276,6 +280,27 @@ def test_existing_subtasks_are_reused_not_duplicated() -> None:
     final = build_graph().invoke({"ticket_key": "KAN-4"}, context=fakes.context)
     assert final["subtask_keys"] == ["KAN-50"]
     assert fakes.subtasks == []
+
+
+def test_subtasks_the_plan_dropped_are_marked_stale() -> None:
+    fakes = Fakes(READY, existing_subtasks=("[FE] Contact page", "[BE] Old idea"))
+    final = build_graph().invoke({"ticket_key": "KAN-4"}, context=fakes.context)
+    assert final["subtask_keys"] == ["KAN-50"]
+    assert fakes.relabelled == [
+        (
+            "/rest/api/3/issue/KAN-51",
+            {"update": {"labels": [{"remove": "mas-agent"}, {"add": "mas-agent-stale"}]}},
+        )
+    ]
+
+
+def test_same_titled_subtasks_each_get_their_own() -> None:
+    [first] = GOOD_PLAN["subtasks"]
+    halves = [{**first, "files": first["files"][:1]}, {**first, "files": first["files"][1:]}]
+    fakes = Fakes(READY, plan={**GOOD_PLAN, "subtasks": halves})
+    final = build_graph().invoke({"ticket_key": "KAN-4"}, context=fakes.context)
+    assert [s["summary"] for s in fakes.subtasks] == ["[FE] Contact page", "[FE] Contact page (2)"]
+    assert final["subtask_keys"] == ["KAN-11", "KAN-12"]
 
 
 def test_blocked_ticket_gets_questions_posted_and_stops() -> None:

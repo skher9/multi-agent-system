@@ -365,28 +365,6 @@ def recent_runs(user: CurrentUser, factory: SessionFactory) -> list[RunSummary]:
             .order_by(Feature.updated_at.desc())
             .limit(RECENT_RUNS)
         ).all()
-        ids = [f.id for f in features]
-        # Each feature's newest PR by event id: not max() of the text, where pull/9 > pull/12
-        prs = dict(
-            session.execute(
-                select(RunEvent.feature_id, RunEvent.data["pr_url"].astext)
-                .where(RunEvent.feature_id.in_(ids), RunEvent.data.has_key("pr_url"))
-                .order_by(RunEvent.feature_id, RunEvent.id.desc())
-                .distinct(RunEvent.feature_id)
-            ).all()
-        )
-        latest_box = (
-            select(func.max(RunEvent.id))
-            .where(RunEvent.feature_id.in_(ids), RunEvent.kind == EventKind.NODE_STARTED)
-            .group_by(RunEvent.feature_id)
-        )
-        nodes = dict(
-            session.execute(
-                select(RunEvent.feature_id, RunEvent.data["node"].astext).where(
-                    RunEvent.id.in_(latest_box)
-                )
-            ).all()
-        )
         return [
             RunSummary(
                 ticket=f.jira_key or "",
@@ -394,8 +372,8 @@ def recent_runs(user: CurrentUser, factory: SessionFactory) -> list[RunSummary]:
                 demo=f.project_id == demo,
                 title=f.title.removeprefix(f"{f.jira_key}: "),
                 status=shown_status(f),
-                pr_url=prs.get(f.id),
-                node=nodes.get(f.id),
+                pr_url=f.pr_url,
+                node=f.last_node,
                 started_at=f.created_at,
                 updated_at=f.updated_at,
             )
@@ -491,13 +469,6 @@ def run_events(
             .order_by(RunEvent.id)
             .limit(MAX_EVENTS)
         ).all()
-        # The open_pr box records the PR's address when it finishes
-        pr_url = session.scalar(
-            select(RunEvent.data["pr_url"].astext)
-            .where(RunEvent.feature_id == feature.id, RunEvent.data.has_key("pr_url"))
-            .order_by(RunEvent.id.desc())
-            .limit(1)
-        )
         found = (
             project_links(ticket.split("-")[0])
             if demo
@@ -525,7 +496,7 @@ def run_events(
             else None,
             project=found,
             status=shown_status(feature),
-            pr_url=pr_url,
+            pr_url=feature.pr_url,
             events=[
                 EventOut(
                     id=row.id,

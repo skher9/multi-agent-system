@@ -4,6 +4,7 @@
 - ix_llm_calls_created_at: the daily budget sums the last 24 hours before every call
 - sandbox_usage: each cloud sandbox's life, for the daily sandbox-minutes cap
 - users.email_key: the inbox behind an email, so aliases share free runs (backfilled)
+- features.pr_url, features.last_node: copies from run_events for the board (backfilled)
 
 Revision ID: b7e4c2a9d513
 Revises: b7e4c2d9a051
@@ -66,6 +67,8 @@ def upgrade() -> None:
     op.create_index("ix_sandbox_usage_created_at", "sandbox_usage", ["created_at"])
     op.add_column("users", sa.Column("email_key", sa.String(length=320), nullable=True))
     op.create_index(op.f("ix_users_email_key"), "users", ["email_key"])
+    op.add_column("features", sa.Column("pr_url", sa.Text(), nullable=True))
+    op.add_column("features", sa.Column("last_node", sa.String(length=64), nullable=True))
     if op.get_context().as_sql:
         return  # --sql prints the schema change; the backfill needs the rows, so run it live
     users = sa.table("users", sa.column("id", sa.BigInteger()), sa.column("email", sa.String()))
@@ -75,9 +78,24 @@ def upgrade() -> None:
             sa.text("UPDATE users SET email_key = :key WHERE id = :id"),
             {"key": email_key(email), "id": user_id},
         )
+    connection.execute(
+        sa.text(
+            """
+            UPDATE features f SET
+              pr_url = (SELECT e.data->>'pr_url' FROM run_events e
+                        WHERE e.feature_id = f.id AND e.data ? 'pr_url'
+                        ORDER BY e.id DESC LIMIT 1),
+              last_node = (SELECT e.data->>'node' FROM run_events e
+                           WHERE e.feature_id = f.id AND e.kind = 'node_started'
+                           ORDER BY e.id DESC LIMIT 1)
+            """
+        )
+    )
 
 
 def downgrade() -> None:
+    op.drop_column("features", "last_node")
+    op.drop_column("features", "pr_url")
     op.drop_index(op.f("ix_users_email_key"), table_name="users")
     op.drop_column("users", "email_key")
     op.drop_index("ix_sandbox_usage_created_at", table_name="sandbox_usage")

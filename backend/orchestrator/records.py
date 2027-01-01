@@ -266,13 +266,23 @@ def record_event(
 ) -> None:
     """Add one event to the feature's timeline. Never raises: the timeline is for
     watching a run, so losing an event must not stop the run itself."""
+    data = data or {}
+    copies: dict[str, Any] = {}
+    if kind == EventKind.NODE_STARTED:
+        copies["last_node"] = data.get("node")
+    if "pr_url" in data:
+        copies["pr_url"] = data["pr_url"]
     try:
         with factory.begin() as session:
             session.add(
-                RunEvent(
-                    feature_id=feature_id, agent_run_id=agent_run_id, kind=kind, data=data or {}
-                )
+                RunEvent(feature_id=feature_id, agent_run_id=agent_run_id, kind=kind, data=data)
             )
+            if copies:  # not a change to the story: its updated_at (the board's order) stays
+                session.execute(
+                    update(Feature)
+                    .where(Feature.id == feature_id)
+                    .values(**copies, updated_at=Feature.updated_at)
+                )
     except SQLAlchemyError:
         logger.warning("could not record a %s event (feature %d)", kind, feature_id, exc_info=True)
 

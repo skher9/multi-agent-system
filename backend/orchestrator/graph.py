@@ -56,6 +56,7 @@ from services.jira import JiraClient, JiraTicket
 Update = dict[str, Any]
 # Marks the subtasks we create, so a resumed run finds them instead of making duplicates.
 SUBTASK_LABEL = "mas-agent"
+STALE_LABEL = "mas-agent-stale"  # a subtask an earlier plan made and the current one dropped
 MAX_FIXES = 2  # review -> fix rounds before a human takes over
 MAX_REVISIONS = 3  # plans a human may send back before a human takes over the ticket
 
@@ -233,16 +234,24 @@ def post_conflicts(state: RunState, runtime: Runtime[RunContext]) -> Update:
 
 def create_subtasks(state: RunState, runtime: Runtime[RunContext]) -> Update:
     """One Jira subtask per planned subtask. Ones that already exist (an earlier run
-    crashed partway through) are reused, matched by summary."""
+    crashed partway through) are reused, matched by summary; same titles get a number so
+    each has its own. Subtasks from an earlier plan that this one dropped are relabelled
+    STALE_LABEL, so the ticket shows only the current plan's."""
     jira, parent = runtime.context.jira, state["ticket_key"]
     existing = jira.find_subtasks(parent, SUBTASK_LABEL)
     keys = []
+    seen: dict[str, int] = {}
     for subtask in Plan.model_validate(state["plan"]).subtasks:
         summary = f"[{subtask.area}] {subtask.title}"
-        key = existing.get(summary) or jira.create_subtask(
+        seen[summary] = seen.get(summary, 0) + 1
+        if seen[summary] > 1:
+            summary += f" ({seen[summary]})"
+        key = existing.pop(summary, None) or jira.create_subtask(
             parent, summary, subtask_description(subtask), [SUBTASK_LABEL]
         )
         keys.append(key)
+    for stale in existing.values():
+        jira.relabel(stale, SUBTASK_LABEL, STALE_LABEL)
     return {"subtask_keys": keys}
 
 
