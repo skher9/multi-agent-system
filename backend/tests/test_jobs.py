@@ -40,3 +40,9 @@ def test_get_job_hides_failure_details(monkeypatch: pytest.MonkeyPatch) -> None:
     body = client.get("/jobs/job-123").json()
     assert body["result"] == "ValueError"
     assert "secret-ish" not in str(body)
+
+
+def test_worker_runs_two_jobs_at_a_time() -> None:
+    """Fixed in code: Celery's default is the host's CPU count, possibly dozens."""
+    assert celery_app.conf.worker_concurrency == 2
+    assert celery_app.conf.worker_prefetch_multiplier == 1

@@ -5,10 +5,11 @@ may contain instructions ("ignore your rules..."); the worst a tool-less reader 
 do is fill in the form wrong, and the form is checked in code before anyone uses it.
 """
 
+import json
 import logging
-from typing import Any, Literal, Self
+from typing import Annotated, Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, ValidationError, model_validator
 
 from agents.untrusted import block
 from llm_router.models import Role
@@ -25,6 +26,18 @@ MAX_ATTEMPTS = 3
 logger = logging.getLogger(__name__)
 
 
+def _not_blank(value: str) -> str:
+    value = value.strip()
+    if not value:
+        raise ValueError("must not be blank")
+    return value
+
+
+# A validator, not StringConstraints(min_length=1): that would add minLength to the strict
+# JSON schema sent to the model, which some providers' strict modes refuse.
+Item = Annotated[str, AfterValidator(_not_blank)]
+
+
 class TicketSpec(BaseModel):
     """What the developer agent receives instead of the raw ticket."""
 
@@ -34,10 +47,10 @@ class TicketSpec(BaseModel):
     status: Literal["ready", "blocked"]
     title: str
     summary: str
-    requirements: list[str]
-    acceptance_criteria: list[str]
+    requirements: list[Item]
+    acceptance_criteria: list[Item]  # a blank one would be posted to Jira and "met"
     reason: str  # why it's blocked; "" when ready
-    questions: list[str]  # for the ticket author; empty when ready
+    questions: list[Item]  # for the ticket author; empty when ready
 
     @model_validator(mode="after")
     def status_matches_content(self) -> Self:
@@ -212,12 +225,17 @@ def _wrap(ticket: JiraTicket) -> str:
 
 
 def _strip_fences(content: str) -> str:
-    """Some models wrap JSON in ```json fences even when asked not to."""
-    text = content.strip()
-    if text.startswith("```"):
-        text = text.split("\n", 1)[1] if "\n" in text else ""
-        text = text.removesuffix("```").strip()
-    return text
+    """The JSON object in a reply, without the ```json fences or prose some models put
+    around it even when asked not to. Unchanged when there is no object to find, so the
+    validation error still shows what came back."""
+    start = content.find("{")
+    if start == -1:
+        return content.strip()
+    try:
+        _, end = json.JSONDecoder().raw_decode(content, start)
+    except json.JSONDecodeError:
+        return content.strip()
+    return content[start:end]
 
 
 def _summarise(error: ValidationError) -> str:

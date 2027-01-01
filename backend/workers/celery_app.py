@@ -43,6 +43,9 @@ celery_app.conf.update(
     # Celery's hard time limits only work with prefork, so the run deadline is our own
     # (runner.Lease, checked at every event).
     worker_pool="threads",
+    # Two runs at a time, whatever the host's CPU count (Celery's default): each run holds
+    # a repo clone, a sandbox and model calls, and a launch burst must queue, not pile up.
+    worker_concurrency=2,
     # Agent jobs are long: each worker takes one job at a time
     # instead of reserving a batch it can't start yet.
     worker_prefetch_multiplier=1,

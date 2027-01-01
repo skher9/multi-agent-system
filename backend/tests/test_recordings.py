@@ -188,6 +188,26 @@ def test_a_recorded_run_uses_a_temporary_config_and_falls_back(
         assert runs[-2:] == ["pnpm test:e2e -c playwright.mas.config.ts", "pnpm test:e2e"]
 
 
+def test_e2e_timeout_skips_plain_fallback(
+    origin: str,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """A recorded run that ran out of time isn't retried plain: that would wait as long."""
+    runs: list[str] = []
+
+    def run(self: Workspace, command: list[str], limits: object, **kwargs: object) -> SandboxResult:
+        runs.append(command[-1])
+        return SandboxResult(-1, "", "", timed_out=True)
+
+    monkeypatch.setattr(Workspace, "run", run)
+    with Workspace.clone(origin) as ws:
+        (ws.path / "playwright.config.ts").write_text("export default {}\n")
+        exit_code, output = RepoTools(ws, typecheck_after_edit=False).run_e2e(tmp_path)
+    assert exit_code == -1 and "timed out" in output
+    assert runs == ["pnpm test:e2e -c playwright.mas.config.ts"]
+
+
 def test_recording_route_serves_the_video_with_ranges(monkeypatch: pytest.MonkeyPatch) -> None:
     class Store:
         def download(self, key: str) -> bytes:
