@@ -20,7 +20,7 @@ from agents import recordings
 from agents.code_graph import Storage, open_code_graph
 from agents.design import Design, read_design
 from agents.developer import DevResult, Risk, develop_ticket
-from agents.gate import GateResult, VerifyResult, run_gate
+from agents.gate import VerifyResult, run_gate
 from agents.learner import learn_rules
 from agents.loop import AgentLoopError, EventSink, ignore_events
 from agents.planner import Decision, Plan, plan_ticket
@@ -419,17 +419,20 @@ def make_verify(
                 )
             if dev.problem:
                 return VerifyResult(checks=gate.passed, problem=dev.problem)
+            # The fixer's finish runs the whole gate (check above), so its last result is
+            # the gate as it stands. Never report checks as passed that nobody saw pass.
+            if not latest[0].ok:
+                return VerifyResult(
+                    checks=latest[0].passed,
+                    problem="The fixer finished, but the final checks still fail:\n"
+                    + "\n".join(latest[0].failures),
+                )
+            gate = latest[0]
             fixer_summary = dev.summary
             workspace.commit_all(
                 f"{ticket_key}: fix the final checks\n\n{dev.summary}",
                 AGENT_AUTHOR,
                 allowed=planned(plan),
-            )
-            # The fixer's finish only passes when the whole gate does
-            gate = (
-                latest[0]
-                if latest[0].ok
-                else GateResult(passed=dict.fromkeys(gate.passed, True), failures=[])
             )
         qa = None
         notes = list(gate.notes)

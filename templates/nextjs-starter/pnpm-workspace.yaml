@@ -15,3 +15,11 @@ minimumReleaseAgeExclude:
 ignoredBuiltDependencies:
   - sharp
   - unrs-resolver
+
+# Security overrides for dev-only transitive packages (pnpm audit --audit-level high in CI).
+# Drop an entry once the parent package ships the fixed version itself.
+overrides:
+  cross-spawn@7: ^7.1.1 # GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f
+  js-yaml@4: ^4.3.3 # GHSA-2xrw-5p2q-h55j
+  zod@4: ^4.6.6 # GHSA-mrhx-c7xc-m3w5
+  parse5@8: ^8.1.1 # GHSA-wp8c-jm64-5g84

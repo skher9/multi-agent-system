@@ -14,23 +14,21 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from api.config import get_settings
 from db.models import AgentRun, Feature, LlmCall, Project, ProjectKind, Task, User
-from db.session import make_session_factory
 from llm_router.budget import db_story_spend
 from llm_router.recorder import db_recorder
 from llm_router.router import CallRecord
 
 test_db_url = get_settings().database_url_test
 
-pytestmark = pytest.mark.skipif(test_db_url is None, reason="DATABASE_URL_TEST not set")
+pytestmark = pytest.mark.needs_db
 
 # Makes one agent run under the given feature (None = a new feature) -> (feature_id, run_id)
 MakeRun = Callable[[int | None], tuple[int, int]]
 
 
 @pytest.fixture
-def factory() -> sessionmaker[Session]:
-    assert test_db_url is not None
-    return make_session_factory(test_db_url.get_secret_value())
+def factory(db: sessionmaker[Session]) -> sessionmaker[Session]:
+    return db
 
 
 @pytest.fixture

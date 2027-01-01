@@ -18,3 +18,9 @@ minimumReleaseAgeExclude:
   - next # GHSA-2464-fhr4-w9xw, GHSA-673q-mjm6-r5xr (critical RCE), fixed in 16.4.1
   - "@next/*"
   - eslint-config-next
+
+# Security overrides for dev-only transitive packages (pnpm audit --audit-level high in CI).
+# Drop an entry once the parent package ships the fixed version itself.
+overrides:
+  cross-spawn@7: ^7.1.1 # GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f
+  js-yaml@4: ^4.3.3 # GHSA-2xrw-5p2q-h55j

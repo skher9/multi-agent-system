@@ -25,9 +25,11 @@ dependencies = [
 [dependency-groups]
 dev = [
     "boto3-stubs[s3]>=1.43.110",
+    "hypothesis>=6.170.15",
     "moto>=5.2.3",
     "pyright>=1.1.414",
     "pytest>=9.1.1",
+    "pytest-cov>=7.1.0",
     "ruff>=0.16.10",
 ]
 
@@ -58,7 +60,27 @@ venv = ".venv"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
-markers = ["real_auth: run the real API login check instead of the test user"]
+# --strict-markers: a misspelt marker is an error, not a silently ignored no-op
+addopts = ["--strict-markers"]
+markers = [
+    "real_auth: run the real API login check instead of the test user",
+    "needs_db: uses the test database (DATABASE_URL_TEST); skipped without it, never in CI",
+]
+
+[tool.coverage.run]
+source = ["."]
+# Tests, and scripts run by hand against real services (not app code)
+omit = [
+    "tests/*",
+    "alembic/*",
+    "*/try_*.py",
+    "llm_router/smoke_test.py",
+    "db/scratch.py",
+]
+
+[tool.coverage.report]
+# CI runs pytest --cov: the run fails if app-code coverage drops below this
+fail_under = 84
 
 
 [tool.alembic]

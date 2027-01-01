@@ -20,7 +20,6 @@ from agents.code_graph import (
 )
 from api.config import get_settings
 from db.models import CodeGraph, User
-from db.session import make_session_factory
 from orchestrator.records import ensure_project
 from services.sandbox import SandboxLimits, SandboxResult, build_docker_command
 from services.workspace import Workspace
@@ -28,7 +27,7 @@ from tests.test_sandbox import docker
 from tests.test_workspace import git, origin  # noqa: F401  (origin is a fixture)
 
 test_db_url = get_settings().database_url_test
-needs_db = pytest.mark.skipif(test_db_url is None, reason="DATABASE_URL_TEST not set")
+needs_db = pytest.mark.needs_db
 
 
 class FakeStorage:
@@ -64,9 +63,8 @@ class FakeGraphify:
 
 
 @pytest.fixture
-def factory() -> sessionmaker[Session]:
-    assert test_db_url is not None
-    return make_session_factory(test_db_url.get_secret_value())
+def factory(db: sessionmaker[Session]) -> sessionmaker[Session]:
+    return db
 
 
 @pytest.fixture

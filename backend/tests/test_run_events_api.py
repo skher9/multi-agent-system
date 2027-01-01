@@ -19,14 +19,13 @@ from services.workspace import github_remote
 from tests.conftest import TEST_USER
 
 test_db_url = get_settings().database_url_test
-pytestmark = pytest.mark.skipif(test_db_url is None, reason="DATABASE_URL_TEST not set")
+pytestmark = pytest.mark.needs_db
 client = TestClient(app)
 
 
 @pytest.fixture
-def factory() -> Iterator[sessionmaker[Session]]:
-    assert test_db_url is not None
-    made = make_session_factory(test_db_url.get_secret_value())
+def factory(db: sessionmaker[Session]) -> Iterator[sessionmaker[Session]]:
+    made = db
     app.dependency_overrides[session_factory] = lambda: made
     yield made
     app.dependency_overrides.pop(session_factory, None)

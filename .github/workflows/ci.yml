@@ -1,12 +1,17 @@
-# CI: lint, type-check, test, and build on every push and pull request.
-# Needs no secrets: tests that need real services mock them or skip.
+# CI: lint, type-check, test, and build on every pull request and on pushes to main.
+# Needs no secrets: the backend's database tests run on a throwaway Postgres container;
+# other real services are mocked or their tests skip.
 #
 # Third-party actions are pinned to a full commit SHA (tags can be moved to
 # point at different code; a SHA can't). The comment shows the release.
 name: CI
 
+# push only on main: a PR branch's push already runs as pull_request, so it ran twice.
+# No paths-ignore for docs: backend/web/template are required checks, and a skipped
+# workflow never reports them, so a docs-only PR could never merge.
 on:
   push:
+    branches: [main]
   pull_request:
 
 # Least privilege: the workflow can read the repo and nothing else.
@@ -21,9 +26,24 @@ concurrency:
 jobs:
   backend:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: backend
+    # The same major version as Neon (backup.yml dumps with pg_dump 18)
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres # a throwaway container, reachable only from this job
+          POSTGRES_DB: mas_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL_TEST: postgresql+psycopg://postgres:postgres@localhost:5432/mas_test
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,15 +56,20 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run pyright
-      - run: uv run pytest -q # Docker sandbox tests skip here (no sandbox image)
+      # Also tests the migrations: every one runs from an empty database
+      - run: uv run alembic -x target=test upgrade head
+      # Docker sandbox tests skip here (no sandbox image); database tests must not
+      # (tests/test_ci.py fails the run if DATABASE_URL_TEST is missing in CI)
+      - run: uv run pytest -q -ra --cov --cov-report=term-missing:skip-covered
 
   web:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.0 (version from package.json)
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1 (version from package.json)
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22"
@@ -75,6 +100,7 @@ jobs:
 
   template:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: templates/nextjs-starter
@@ -94,4 +120,37 @@ jobs:
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
+      - run: pnpm build # agents' PRs must build; so must the starting point they copy
       # The Playwright e2e test runs in the sandbox image, not here (no browsers in CI).
+
+  # Known high/critical advisories in any lockfile. Dev-only transitive fixes are pinned
+  # with pnpm overrides (each pnpm-workspace.yaml); Python ones with no fix are listed
+  # below with the reason, and dropped once a fixed version can be installed.
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1 (version from package.json)
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.1"
+      - name: pnpm audit (web workspace, template, sandbox quality tools)
+        run: |
+          for dir in . templates/nextjs-starter sandbox/quality; do
+            echo "::group::$dir"
+            (cd "$dir" && pnpm audit --audit-level high)
+            echo "::endgroup::"
+          done
+      - name: pip-audit (backend, from uv.lock)
+        working-directory: backend
+        # orjson PYSEC-2026-4403..4406: no fixed release yet (langgraph/langsmith need it).
+        # wcmatch CVE-2026-141598: fixed in 13.0, but e2b 2.58 pins wcmatch <12.
+        run: |
+          uv export --frozen --no-hashes --no-emit-project -o "$RUNNER_TEMP/requirements.txt"
+          uvx pip-audit==2.10.1 -r "$RUNNER_TEMP/requirements.txt" --disable-pip --no-deps \
+            --ignore-vuln PYSEC-2026-4403 --ignore-vuln PYSEC-2026-4404 \
+            --ignore-vuln PYSEC-2026-4405 --ignore-vuln PYSEC-2026-4406 \
+            --ignore-vuln CVE-2026-141598
