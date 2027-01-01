@@ -6,6 +6,7 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any, cast
 
@@ -170,6 +171,17 @@ def make_plan(
             return plan, graph.commit_sha
 
 
+def developed(work: Callable[[], DevResult]) -> DevResult:
+    """The developer's result; a developer that never produced a valid finish becomes a
+    problem for a human (a Jira comment), not a crashed run."""
+    try:
+        return work()
+    except AgentLoopError as exc:
+        return DevResult(
+            summary="", changed_files=[], problem=f"The developer couldn't finish: {exc}"
+        )
+
+
 def make_code(
     pipeline: Pipeline,
     ticket_key: str,
@@ -204,17 +216,20 @@ def make_code(
                 f"Building subtask {number} of {len(plan.subtasks)}:"
                 f" [{subtask.area}] {subtask.title}",
             )
-            dev = develop_ticket(
-                pipeline.router,
-                spec,
-                plan,
-                workspace,
-                agent_run_id=agent_run_id,
-                subtask=subtask,
-                rules=project_rules(pipeline.factory, pipeline.project_id),
-                earlier=list(summaries),
-                design=design,
-                on_event=on_event,
+            dev = developed(
+                partial(
+                    develop_ticket,
+                    pipeline.router,
+                    spec,
+                    plan,
+                    workspace,
+                    agent_run_id=agent_run_id,
+                    subtask=subtask,
+                    rules=project_rules(pipeline.factory, pipeline.project_id),
+                    earlier=list(summaries),
+                    design=design,
+                    on_event=on_event,
+                )
             )
             if dev.problem:
                 return dev, branch, ""
@@ -287,15 +302,18 @@ def make_fix(
     step(on_event, Role.DEVELOPER, f"Fixing {len(review.issues)} review comment(s)")
     with cloned(pipeline, Role.DEVELOPER, on_event) as workspace:
         workspace.checkout(branch)
-        dev = develop_ticket(
-            pipeline.router,
-            spec,
-            plan,
-            workspace,
-            agent_run_id=run_id,
-            review=review,
-            rules=project_rules(pipeline.factory, pipeline.project_id),
-            on_event=on_event,
+        dev = developed(
+            partial(
+                develop_ticket,
+                pipeline.router,
+                spec,
+                plan,
+                workspace,
+                agent_run_id=run_id,
+                review=review,
+                rules=project_rules(pipeline.factory, pipeline.project_id),
+                on_event=on_event,
+            )
         )
         if dev.problem:
             return dev, ""  # stopped for a human: nothing to commit
@@ -341,17 +359,20 @@ def make_verify(
                 return latest[0].failures
 
             with start_agent(Role.FIXER) as run_id:
-                dev = develop_ticket(
-                    pipeline.router,
-                    spec,
-                    plan,
-                    workspace,
-                    agent_run_id=run_id,
-                    failures=gate.failures,
-                    check=gate_failures,
-                    role=Role.FIXER,
-                    rules=project_rules(pipeline.factory, pipeline.project_id),
-                    on_event=events(run_id),
+                dev = developed(
+                    partial(
+                        develop_ticket,
+                        pipeline.router,
+                        spec,
+                        plan,
+                        workspace,
+                        agent_run_id=run_id,
+                        failures=gate.failures,
+                        check=gate_failures,
+                        role=Role.FIXER,
+                        rules=project_rules(pipeline.factory, pipeline.project_id),
+                        on_event=events(run_id),
+                    )
                 )
             if dev.problem:
                 return VerifyResult(checks=gate.passed, problem=dev.problem)
@@ -390,7 +411,7 @@ def make_verify(
                 )
                 qa = keep_recordings(pipeline, qa, videos)
                 # The website's run page shows these: each case, its result, its video
-                passed = sum(case.passed for case in qa.cases)
+                passed = sum(case.passed is True for case in qa.cases)
                 events(run_id)(
                     EventKind.STEP,
                     {
@@ -410,9 +431,12 @@ def make_verify(
                 notes = [*after_qa.duplication, *after_qa.notes]
         except _SkipQa:
             pass
-        except AgentLoopError:
-            # QA is evidence, not a gate: the PR opens and says QA couldn't finish
+        except Exception:
+            # QA is evidence, not a gate: whatever stopped it (no valid answer, a bad
+            # report, its budget), the built branch still gets its PR, which says QA
+            # couldn't finish. (A run that must stop raises RunStopped, not an Exception.)
             logger.warning("%s: QA didn't finish", ticket_key, exc_info=True)
+            qa = None
             workspace.discard_changes()
         workspace.push(branch)
         return VerifyResult(

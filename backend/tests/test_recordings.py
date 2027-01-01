@@ -35,6 +35,7 @@ def test_report_is_read_through_nested_suites_and_videos_stay_inside(tmp_path: P
 
     def spec(title: str, ok: bool, path: str, message: str = "") -> dict[str, object]:
         result = {
+            "status": "passed" if ok else "failed",
             "duration": 2340,
             "errors": [{"message": message}] if message else [],
             "attachments": [{"name": "trace", "path": "x"}, {"name": "video", "path": path}],
@@ -72,6 +73,64 @@ def test_report_is_read_through_nested_suites_and_videos_stay_inside(tmp_path: P
     assert (escapes.passed, escapes.error, escapes.video) == (False, "no", None)
     assert elsewhere.video is None
     assert recordings.read_report(tmp_path / "nowhere") is None
+
+
+def one_test(tmp_path: Path, *results: str, **test: object) -> recordings.BrowserTest:
+    """The BrowserTest read from a report with one spec whose attempts ended `results`."""
+    spec = {
+        "title": "t",
+        "ok": True,  # Playwright says ok for all of these: it must not decide
+        "tests": [{**test, "results": [{"status": r, "duration": 10} for r in results]}],
+    }
+    (tmp_path / "report.json").write_text(json.dumps({"suites": [{"specs": [spec]}]}))
+    [found] = recordings.read_report(tmp_path) or []
+    return found
+
+
+def test_a_skipped_browser_test_is_not_a_pass(tmp_path: Path) -> None:
+    """A skipped test showed ✅ in the PR [F-06]."""
+    found = one_test(tmp_path, "skipped", status="skipped")
+    assert (found.passed, found.skipped) == (False, True)
+    assert one_test(tmp_path).skipped  # no attempt at all: never ran
+
+
+def test_an_expected_failure_is_not_a_pass(tmp_path: Path) -> None:
+    found = one_test(
+        tmp_path,
+        "failed",
+        expectedStatus="failed",
+        status="expected",
+        annotations=[{"type": "fail"}],
+    )
+    assert found.passed is False
+
+
+def test_flaky_is_flagged_and_not_a_pass(tmp_path: Path) -> None:
+    found = one_test(tmp_path, "failed", "passed", status="flaky")
+    assert (found.passed, found.flaky) == (False, True)
+
+
+def test_a_real_pass_passes(tmp_path: Path) -> None:
+    found = one_test(tmp_path, "passed", expectedStatus="passed", status="expected")
+    assert (found.passed, found.skipped, found.flaky) == (True, False, False)
+
+
+@pytest.mark.parametrize(
+    "report",
+    [
+        {"suites": 5},
+        {"suites": [{"specs": ["x"]}]},
+        {"suites": [{"specs": [{"tests": [{"results": [{"duration": None}]}]}]}]},
+        {"suites": [{"specs": [{"tests": [{"results": [{"duration": "abc", "errors": "x"}]}]}]}]},
+        {"suites": [{"specs": [{"tests": "nope", "annotations": [1]}], "suites": {"a": 1}}]},
+        [1, 2],
+    ],
+)
+def test_malformed_report_never_raises(tmp_path: Path, report: object) -> None:
+    """A report shape error threw away a built branch [F-07]."""
+    (tmp_path / "report.json").write_text(json.dumps(report))
+    found = recordings.read_report(tmp_path)
+    assert found is None or all(isinstance(t, recordings.BrowserTest) for t in found)
 
 
 def test_publish_names_videos_by_position_and_skips_missing_ones(tmp_path: Path) -> None:

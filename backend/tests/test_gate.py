@@ -186,6 +186,7 @@ def report(folder: Path, failed: tuple[str, ...] = (), skip: tuple[str, ...] = (
         video.write_bytes(b"webm")
         inside = f"/mas-recordings/{video.relative_to(folder)}"
         result = {
+            "status": "failed" if title in failed else "passed",
             "duration": 1500,
             "errors": [{"message": "expected thanks"}] if title in failed else [],
             "attachments": [{"name": "video", "path": inside}],
@@ -238,7 +239,10 @@ def test_qa_writes_only_e2e_tests_and_they_must_pass(
         )
         assert not (ws.path / "src/app/page.tsx").exists()
     assert files == ["e2e/contact.spec.ts"]
-    assert [case.passed for case in result.cases] == [True, True]
+    # No Playwright report: the exit code alone proves nothing per case [F-40]
+    assert [case.passed for case in result.cases] == [None, None]
+    table = qa_markdown(result, SPEC.acceptance_criteria)
+    assert "0 passed, 2 not verified." in table and "| ⚠️ not verified |" in table
     assert videos == [None, None]  # nothing was recorded here
     results = [m["content"] for m in script.sent[-1]["messages"] if m["role"] == "tool"]
     assert results[0].startswith("ERROR: you can only change files in e2e/")
@@ -326,6 +330,94 @@ def test_qa_results_come_from_the_report_not_the_agent(
     assert f"| 2 | {thanks} | 2 | ❌ | [▶ Watch (2s)](https://x/t/1.webm) |" in table
     assert "Criterion 2: Submitting thanks you" in table and "3. Click Send" in table
     assert f"- Criterion 2: Send does nothing (`{thanks}`)" in table
+
+
+def test_qa_finish_refuses_skip_or_only_in_e2e_files(
+    origin: str,  # noqa: F811
+    e2e: list[tuple[int, str]],
+) -> None:
+    """A skipped test showed ✅ for a criterion nothing checked [F-06]."""
+    skip = {"path": "e2e/contact.spec.ts", "content": 'test.skip("shows the form", () => {})\n'}
+    script = Script(
+        reply(call("plan_cases", CASES)),
+        reply(call("create_file", skip)),
+        reply(call("finish", QA_DONE)),
+        reply(
+            call("edit_file", {"path": skip["path"], "old_text": "test.skip", "new_text": "test"})
+        ),
+        reply(call("finish", QA_DONE)),
+    )
+    with Workspace.clone(origin) as ws:
+        qa_ticket(script.router(), SPEC, PLAN, ws, agent_run_id=1)
+    results = [m["content"] for m in script.sent[-1]["messages"] if m["role"] == "tool"]
+    assert "remove test.skip" in results[2] and "e2e/contact.spec.ts" in results[2]
+
+
+def test_duplicate_and_skipped_titles_are_rejected(
+    origin: str,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    first = CASES["cases"][0]["title"]
+    runs = ["duplicate", "skipped", "ok"]
+
+    def fake_run(self: RepoTools, record_to: Path | None = None) -> tuple[int, str]:
+        report(tmp_path)
+        data = json.loads((tmp_path / "report.json").read_text())
+        specs = data["suites"][0]["specs"]
+        run = runs.pop(0)
+        if run == "duplicate":
+            specs.append({**specs[0]})
+        elif run == "skipped":
+            specs[0]["tests"][0]["results"][0]["status"] = "skipped"
+        (tmp_path / "report.json").write_text(json.dumps(data))
+        return 0, "ok"
+
+    monkeypatch.setattr(RepoTools, "install", lambda self: "")
+    monkeypatch.setattr(RepoTools, "run_e2e", fake_run)
+    edit = {"path": TEST_FILE["path"], "old_text": "test()", "new_text": "test(1)"}
+    script = Script(
+        reply(call("plan_cases", CASES)),
+        reply(call("create_file", TEST_FILE)),
+        reply(call("finish", QA_DONE)),
+        reply(call("edit_file", edit)),
+        reply(call("finish", QA_DONE)),
+        reply(call("edit_file", {**edit, "old_text": "test(1)", "new_text": "test(2)"})),
+        reply(call("finish", QA_DONE)),
+    )
+    with Workspace.clone(origin) as ws:
+        result, _files, _videos = qa_ticket(
+            script.router(), SPEC, PLAN, ws, agent_run_id=1, record_to=tmp_path
+        )
+    results = [m["content"] for m in script.sent[-1]["messages"] if m["role"] == "tool"]
+    assert "share a title" in results[2] and first in results[2]
+    assert "were skipped" in results[4] and first in results[4]
+    assert [case.passed for case in result.cases] == [True, True]
+
+
+def test_qa_write_tool_with_broken_arguments_is_an_error(
+    origin: str,  # noqa: F811
+    e2e: list[tuple[int, str]],
+) -> None:
+    """Cut-off arguments used to raise out of QA and sink a built branch [F-07]."""
+    broken = {
+        "id": "b",
+        "type": "function",
+        "function": {"name": "create_file", "arguments": '{"pa'},
+    }
+    listed = {"id": "l", "type": "function", "function": {"name": "edit_file", "arguments": "[1]"}}
+    script = Script(
+        reply(broken),
+        reply(listed),
+        reply(call("plan_cases", CASES)),
+        reply(call("create_file", TEST_FILE)),
+        reply(call("finish", QA_DONE)),
+    )
+    with Workspace.clone(origin) as ws:
+        qa_ticket(script.router(), SPEC, PLAN, ws, agent_run_id=1)
+    results = [m["content"] for m in script.sent[-1]["messages"] if m["role"] == "tool"]
+    assert results[0].startswith("ERROR: bad arguments for create_file")
+    assert results[1].startswith("ERROR: you can only change files in e2e/")
 
 
 def qa_report() -> Any:

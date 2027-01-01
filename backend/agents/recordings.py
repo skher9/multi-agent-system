@@ -51,10 +51,14 @@ class BrowserTest:
 
     title: str
     file: str
+    # Really passed: every attempt passed, and it was meant to pass. Playwright's own
+    # `ok` is also true for skipped, flaky and expected-to-fail (test.fail) tests.
     passed: bool
     seconds: float = 0.0
     video: Path | None = None  # on the host, inside the recordings folder
     error: str = ""
+    skipped: bool = False  # never ran (test.skip, test.fixme, a skip condition)
+    flaky: bool = False  # failed, then passed on a retry
 
 
 def base_config(root: Path) -> str | None:
@@ -106,44 +110,74 @@ def clear(folder: Path) -> None:
 
 def read_report(folder: Path) -> list[BrowserTest] | None:
     """Every test in the run's JSON report, or None if there's no readable report.
-    The report comes from the sandbox, so nothing in it is trusted: a video path must
-    stay inside the recordings folder."""
+    The report comes from the sandbox, so nothing in it is trusted: any field may be
+    missing or the wrong type, and a video path must stay inside the recordings folder."""
     try:
         report = json.loads((folder / REPORT).read_text())
-    except (OSError, json.JSONDecodeError):
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return None
-    if not isinstance(report, dict):
+    if not isinstance(report, dict) or not isinstance(report.get("suites"), list):
         return None
     tests: list[BrowserTest] = []
-    for suite in report.get("suites", []):
+    for suite in _dicts(report["suites"]):
         _collect(suite, folder.resolve(), tests)
     return tests
 
 
-def _collect(suite: Any, folder: Path, found: list[BrowserTest]) -> None:
-    if not isinstance(suite, dict):
-        return
-    for spec in suite.get("specs", []):
-        results = [r for t in spec.get("tests", []) for r in t.get("results", [])]
+# Annotations that mean the test isn't meant to pass as written
+NOT_A_PASS = {"fail", "fixme", "skip"}
+
+
+def _collect(suite: dict[str, Any], folder: Path, found: list[BrowserTest]) -> None:
+    for spec in _dicts(suite.get("specs")):
+        runs = _dicts(spec.get("tests"))  # one per project (browser)
+        results = [r for t in runs for r in _dicts(t.get("results"))]
         last = results[-1] if results else {}
-        errors = last.get("errors") or []
+        errors = _dicts(last.get("errors"))
         message = str(errors[0].get("message", "")) if errors else ""
+        annotations = [
+            a.get("type") for item in (spec, *runs) for a in _dicts(item.get("annotations"))
+        ]
+        skipped = (
+            not results
+            or any(r.get("status") == "skipped" for r in results)
+            or any(t.get("status") == "skipped" for t in runs)
+        )
+        passed = (
+            not skipped
+            and all(r.get("status") == "passed" for r in results)
+            and all(t.get("expectedStatus", "passed") == "passed" for t in runs)
+            and not NOT_A_PASS.intersection(annotations)
+        )
         found.append(
             BrowserTest(
                 title=str(spec.get("title", "")),
                 file=str(spec.get("file", "")),
-                passed=bool(spec.get("ok")),
-                seconds=round(float(last.get("duration", 0)) / 1000, 1),
-                video=_video(last.get("attachments", []), folder),
+                passed=passed,
+                seconds=round(_number(last.get("duration")) / 1000, 1),
+                video=_video(last.get("attachments"), folder),
                 error=ANSI.sub("", message).strip()[:MAX_ERROR_CHARS],
+                skipped=skipped,
+                flaky=any(t.get("status") == "flaky" for t in runs),
             )
         )
-    for child in suite.get("suites", []):
+    for child in _dicts(suite.get("suites")):
         _collect(child, folder, found)
 
 
+def _dicts(value: Any) -> list[dict[str, Any]]:
+    return [v for v in value if isinstance(v, dict)] if isinstance(value, list) else []
+
+
+def _number(value: Any) -> float:
+    try:
+        return float(value or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def _video(attachments: Any, folder: Path) -> Path | None:
-    for attachment in attachments if isinstance(attachments, list) else []:
+    for attachment in _dicts(attachments):
         if attachment.get("name") != "video":
             continue
         inside = PurePosixPath(str(attachment.get("path", "")))
