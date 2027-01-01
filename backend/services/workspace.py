@@ -26,7 +26,16 @@ SHA = re.compile(r"[0-9a-f]{40}")  # a full git commit id
 GITHUB_REPO = re.compile(r"[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}")  # owner/name, GitHub's limits
 
 # Applied to every host git command. Hooks off: nothing in the repo runs on the host.
-SAFE_GIT_CONFIG = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"]
+# Symlinks off: a committed link is checked out as a text file holding its target, so a
+# repo can't point AGENTS.md at a host file (agents/repo_paths.py is the second layer).
+SAFE_GIT_CONFIG = [
+    "-c",
+    "core.hooksPath=/dev/null",
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    "core.symlinks=false",
+]
 
 GIT_TIMEOUT_SECONDS = 120
 

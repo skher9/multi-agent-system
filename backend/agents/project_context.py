@@ -16,7 +16,7 @@ Files listed in CONTEXT_FILES are answered from here when an agent asks to read 
 import json
 from pathlib import Path
 
-from agents import skills
+from agents import repo_paths, skills
 
 # Small files that describe the project rather than implement it
 CONTEXT_FILES = (
@@ -40,7 +40,7 @@ MAX_TREE_FILES = 300
 
 def context_files(root: Path) -> list[str]:
     """The CONTEXT_FILES this repo has, as repo-relative paths."""
-    return [name for name in CONTEXT_FILES if (root / name).is_file()]
+    return [name for name in CONTEXT_FILES if repo_paths.is_file(root, name)]
 
 
 def project_context(root: Path, tracked_files: list[str]) -> str:
@@ -50,7 +50,10 @@ def project_context(root: Path, tracked_files: list[str]) -> str:
     for name in context_files(root):
         if name == "package.json":
             continue  # summarised in the stack above
-        text = (root / name).read_text(errors="replace")
+        try:
+            text = repo_paths.read_text(root, name, errors="replace")
+        except (repo_paths.OutsideRepo, OSError):
+            continue  # changed since context_files() looked
         if len(text) > MAX_FILE_CHARS:
             text = text[:MAX_FILE_CHARS] + f"\n... (cut; read_file {name} for the rest)"
         parts.append(f'<file path="{name}">\n{text.strip()}\n</file>')
@@ -66,13 +69,14 @@ def project_context(root: Path, tracked_files: list[str]) -> str:
 
 def _stack(root: Path) -> str:
     """package.json, cut to what agents use: scripts and exact package versions."""
-    path = root / "package.json"
-    if not path.is_file():
+    try:
+        text = repo_paths.read_text(root, "package.json", errors="replace")
+    except (repo_paths.OutsideRepo, OSError):
         return "<stack>No package.json.</stack>"
     try:
-        data = json.loads(path.read_text())
+        data = json.loads(text)
     except json.JSONDecodeError:
-        return f'<file path="package.json">\n{path.read_text()[:MAX_FILE_CHARS]}\n</file>'
+        return f'<file path="package.json">\n{text[:MAX_FILE_CHARS]}\n</file>'
     lines = [f"Package manager: {data.get('packageManager', 'see lockfile')}"]
     scripts = data.get("scripts") or {}
     if scripts:
@@ -94,12 +98,9 @@ def file_blocks(root: Path, paths: list[str]) -> str:
     blocks: list[str] = []
     used = 0
     for rel in paths:
-        path = (root / rel).resolve()
-        if not path.is_relative_to(root.resolve()) or not path.is_file():
-            continue
         try:
-            text = path.read_text()
-        except UnicodeDecodeError:
+            text = repo_paths.read_text(root, rel)
+        except (repo_paths.OutsideRepo, OSError, UnicodeDecodeError):
             continue
         if used + len(text) > MAX_HANDOFF_CHARS:
             blocks.append(f'<file path="{rel}">(too long to include; read_file it)</file>')

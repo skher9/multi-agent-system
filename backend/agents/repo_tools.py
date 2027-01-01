@@ -18,7 +18,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from agents import recordings, skills
+from agents import recordings, repo_paths, skills
 from agents.project_context import context_files
 from services import sandbox_e2b
 from services.sandbox import SandboxLimits
@@ -226,19 +226,12 @@ class RepoTools:
     # --- Paths -------------------------------------------------------------
 
     def _resolve(self, rel: str) -> Path:
-        """Turn a model-given path into a real path, refusing anything outside the repo.
-
-        resolve() follows symlinks and "..", so a link pointing at ~/.ssh is caught too.
-        """
-        path = (self._root / rel).resolve()
-        if not path.is_relative_to(self._root):
-            raise ToolError(f"{rel!r} is outside the repo")
-        parts = path.relative_to(self._root).parts
-        if parts and parts[0] == ".git":
-            raise ToolError("the .git folder is off limits")
-        if any(p == ".env" or (p.startswith(".env.") and p != ".env.example") for p in parts):
-            raise ToolError("secret files (.env) are off limits")
-        return path
+        """Turn a model-given path into a real path, refusing anything outside the repo,
+        in .git or a .env file (see repo_paths.confine)."""
+        try:
+            return repo_paths.confine(self._root, rel)
+        except repo_paths.OutsideRepo as exc:
+            raise ToolError(str(exc)) from exc
 
     def _rel(self, path: Path) -> str:
         return path.relative_to(self._root).as_posix()
@@ -252,6 +245,8 @@ class RepoTools:
             # for node_modules/next/dist/docs directly works
             if SKIP_DIRS.intersection(path.relative_to(start).parts):
                 continue
+            if not path.resolve().is_relative_to(self._root):
+                continue  # a link out of the repo: neither list nor search it
             found.append(path)
         return found
 
@@ -313,9 +308,9 @@ class RepoTools:
             if not path.is_file():
                 continue
             try:
-                lines = path.read_text().splitlines()
-            except (UnicodeDecodeError, OSError):
-                continue  # binary or unreadable file
+                lines = repo_paths.read_text(self._root, self._rel(path)).splitlines()
+            except (repo_paths.OutsideRepo, UnicodeDecodeError, OSError):
+                continue  # binary, unreadable or off-limits file
             for number, line in enumerate(lines, start=1):
                 if args.text in line:
                     matches.append(f"{self._rel(path)}:{number}: {line.strip()[:200]}")
@@ -446,10 +441,12 @@ class RepoTools:
         exit_code, output = self._sandbox(
             f"pnpm exec vitest run --reporter=json --outputFile={TEST_REPORT}", label="unit tests"
         )
-        if not report.exists():
+        try:
+            text = repo_paths.read_text(self._root, TEST_REPORT)
+        except (repo_paths.OutsideRepo, OSError, UnicodeDecodeError):
             # The tests didn't even start (e.g. a syntax error): show the raw output.
             return f"Tests could not run (exit code {exit_code}):\n{output}"
-        return summarise_test_report(json.loads(report.read_text()))
+        return summarise_test_report(json.loads(text))
 
     def install(self) -> str:
         """Install the repo's packages; return "" on success, else the error output.
@@ -470,10 +467,11 @@ class RepoTools:
         digest = hashlib.sha256()
         found = False
         for name in ("package.json", "pnpm-lock.yaml"):
-            path = self._root / name
-            if path.is_file():
-                digest.update(path.read_bytes())
-                found = True
+            try:
+                digest.update(repo_paths.read_bytes(self._root, name))
+            except (repo_paths.OutsideRepo, OSError):
+                continue
+            found = True
         return digest.hexdigest() if found else ""
 
     def time_summary(self) -> str:
@@ -506,8 +504,9 @@ class RepoTools:
 
     def has_build_script(self) -> bool:
         try:
-            scripts = json.loads((self._root / "package.json").read_text()).get("scripts", {})
-        except (OSError, json.JSONDecodeError, AttributeError):
+            package = json.loads(repo_paths.read_text(self._root, "package.json"))
+            scripts = package.get("scripts", {})
+        except (repo_paths.OutsideRepo, OSError, ValueError, AttributeError):
             return False
         return isinstance(scripts, dict) and "build" in scripts
 

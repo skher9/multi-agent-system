@@ -17,6 +17,8 @@ from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 
+from agents import repo_paths
+
 SKILLS_DIR = Path(__file__).resolve().parent / "skills"
 FRONTMATTER = re.compile(r"^---\n(.*?)\n---\n", re.DOTALL)
 WHEN = re.compile(r"^\"?([@\w./-]+)\"? in package\.json$")
@@ -54,14 +56,12 @@ def all_skills() -> tuple[Skill, ...]:
 def skills_for(root: Path) -> list[Skill]:
     """The skills that apply to this repo (their package is in package.json)."""
     packages: set[str] = set()
-    path = root / "package.json"
-    if path.is_file():
-        try:
-            data = json.loads(path.read_text())
-            for field in ("dependencies", "devDependencies"):
-                packages |= set(data.get(field) or {})
-        except json.JSONDecodeError:
-            pass
+    try:
+        data = json.loads(repo_paths.read_text(root, "package.json"))
+        for field in ("dependencies", "devDependencies"):
+            packages |= set(data.get(field) or {})
+    except (repo_paths.OutsideRepo, OSError, ValueError, AttributeError, TypeError):
+        pass  # no readable package.json: only the always-on skills apply
     return [s for s in all_skills() if not s.when or s.when in packages]
 
 
