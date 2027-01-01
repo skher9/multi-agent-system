@@ -366,13 +366,14 @@ class RepoTools:
             raise ToolError(f"{args.path!r} is not a text file") from exc
         end = min(args.end_line or args.start_line + MAX_READ_LINES - 1, len(lines))
         end = min(end, args.start_line + MAX_READ_LINES - 1)
-        if refusal := self._already_shown(rel, hashlib.sha256(data).hexdigest(), args, end):
+        digest = hashlib.sha256(data).hexdigest()
+        if refusal := self._already_shown(rel, digest, args, end, len(lines)):
             return refusal
         shown = [f"{n:>5}  {lines[n - 1]}" for n in range(args.start_line, end + 1)]
         footer = f"\n(lines {args.start_line}-{end} of {len(lines)})" if end < len(lines) else ""
         return ("\n".join(shown) or "(empty file)") + footer
 
-    def _already_shown(self, rel: str, digest: str, args: ReadFile, end: int) -> str:
+    def _already_shown(self, rel: str, digest: str, args: ReadFile, end: int, total: int) -> str:
         """The answer to a repeat read of lines the agent already has, or "" (and the
         read is recorded). Only a range already shown is refused: the rest of a long
         file can always be read."""
@@ -382,6 +383,11 @@ class RepoTools:
         if seen_digest == digest and args.start_line <= end <= shown:
             if call == 0:
                 return f"{rel} was given to you in full above, unchanged since: use that."
+            if shown >= total:
+                return (
+                    f"{rel} is unchanged since you read it in full at tool call {call}: "
+                    "it is still above in this conversation, use that copy."
+                )
             return (
                 f"lines {args.start_line}-{end} of {rel} are unchanged since you read them at "
                 f"tool call {call}: they are still above in this conversation, use that copy."

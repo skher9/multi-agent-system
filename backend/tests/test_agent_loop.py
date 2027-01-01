@@ -334,5 +334,5 @@ def test_clearing_forgets_reads(monkeypatch: pytest.MonkeyPatch, tmp_path: Path)
         forget_reads=tools.forget_reads,
     )
     # The 2nd read came while the 1st was still shown; the 3rd after it was cleared
-    assert "unchanged since you read them" in results[1]
+    assert "unchanged since you read it" in results[1]
     assert "const a = 1;" in results[2]
