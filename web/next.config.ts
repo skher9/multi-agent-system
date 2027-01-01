@@ -18,8 +18,9 @@ const csp = [
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' blob: data:",
   "font-src 'self'",
-  // QA's recordings of the browser tests play from the API (/recordings)
-  `media-src 'self' ${apiOrigin}`,
+  // QA's recordings of the browser tests: the API (/recordings) redirects to a short-lived
+  // link on R2, and CSP checks the redirect's target too
+  `media-src 'self' ${apiOrigin} https://*.r2.cloudflarestorage.com`,
   `connect-src 'self' ${apiOrigin}`,
   "object-src 'none'",
   "base-uri 'self'",

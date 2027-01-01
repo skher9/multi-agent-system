@@ -4,6 +4,8 @@ Service code (db/, services/) knows nothing about the API. These small wrappers
 translate "keys missing" into NotConfiguredError and call the service's own ping.
 """
 
+from functools import lru_cache
+
 from api.config import Settings
 from api.health import CheckFn, NotConfiguredError
 from db import session as db_session
@@ -33,7 +35,7 @@ def r2_from_settings(settings: Settings) -> R2Storage:
         and settings.r2_bucket
     ):
         raise NotConfiguredError("R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET")
-    return R2Storage(
+    return _r2(
         R2Credentials(
             account_id=settings.r2_account_id,
             access_key_id=settings.r2_access_key_id.get_secret_value(),
@@ -41,6 +43,13 @@ def r2_from_settings(settings: Settings) -> R2Storage:
             bucket=settings.r2_bucket,
         )
     )
+
+
+@lru_cache(maxsize=4)
+def _r2(creds: R2Credentials) -> R2Storage:
+    """One client per process and credentials: building a boto3 client costs ~50 ms and
+    real memory, and the recordings route asks for one on every video request."""
+    return R2Storage(creds)
 
 
 def check_r2(settings: Settings) -> None:

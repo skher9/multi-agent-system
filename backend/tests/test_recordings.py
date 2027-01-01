@@ -208,26 +208,26 @@ def test_e2e_timeout_skips_plain_fallback(
     assert runs == ["pnpm test:e2e -c playwright.mas.config.ts"]
 
 
-def test_recording_route_serves_the_video_with_ranges(monkeypatch: pytest.MonkeyPatch) -> None:
-    class Store:
-        def download(self, key: str) -> bytes:
-            if key != f"recordings/{TOKEN}/1.webm":
-                from botocore.exceptions import ClientError
+def test_recordings_redirects_to_presigned_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The video comes from R2 itself (which answers Range), never through API memory."""
+    asked: list[tuple[str, int]] = []
 
-                raise ClientError({"Error": {"Code": "NoSuchKey"}}, "GetObject")
-            return b"0123456789"
+    class Store:
+        def exists(self, key: str) -> bool:
+            return key == f"recordings/{TOKEN}/1.webm"
+
+        def presigned_get(self, key: str, *, seconds: int, content_type: str, filename: str) -> str:
+            assert (content_type, filename) == ("video/webm", "1.webm")
+            asked.append((key, seconds))
+            return "https://r2.example/signed?x=1"
 
     monkeypatch.setattr(route, "r2_from_settings", lambda settings: Store())
-    client = TestClient(app)
-    whole = client.get(f"/recordings/{TOKEN}/1.webm")
-    assert (whole.status_code, whole.content) == (200, b"0123456789")
-    assert whole.headers["content-type"] == "video/webm"
-    assert whole.headers["accept-ranges"] == "bytes"
-    part = client.get(f"/recordings/{TOKEN}/1.webm", headers={"Range": "bytes=2-5"})
-    assert (part.status_code, part.content) == (206, b"2345")
-    assert part.headers["content-range"] == "bytes 2-5/10"
-    tail = client.get(f"/recordings/{TOKEN}/1.webm", headers={"Range": "bytes=-3"})
-    assert tail.content == b"789"
+    client = TestClient(app, follow_redirects=False)
+    found = client.get(f"/recordings/{TOKEN}/1.webm", headers={"Range": "bytes=2-5"})
+    assert found.status_code == 302
+    assert found.headers["location"] == "https://r2.example/signed?x=1"
+    assert found.headers["cache-control"] == "no-store"
+    assert asked == [(f"recordings/{TOKEN}/1.webm", route.LINK_SECONDS)]
     assert client.get(f"/recordings/{TOKEN}/2.webm").status_code == 404
     assert client.get("/recordings/short/1.webm").status_code == 422
     assert client.get(f"/recordings/{TOKEN}/1.mp4").status_code == 422

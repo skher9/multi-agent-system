@@ -47,3 +47,24 @@ def test_ping_fails_for_missing_bucket() -> None:
 def test_default_endpoint_is_the_r2_account_url() -> None:
     s3 = R2Storage(CREDS)._s3
     assert s3.meta.endpoint_url == "https://test.r2.cloudflarestorage.com"
+
+
+def test_exists_and_presigned_get(storage: R2Storage) -> None:
+    storage.upload("recordings/t/1.webm", b"video", content_type="video/webm")
+    assert storage.exists("recordings/t/1.webm")
+    assert not storage.exists("recordings/t/2.webm")
+    url = storage.presigned_get(
+        "recordings/t/1.webm", seconds=600, content_type="video/webm", filename="1.webm"
+    )
+    assert "X-Amz-Expires=600" in url and "X-Amz-Signature=" in url
+    assert "response-content-type=video%2Fwebm" in url
+
+
+def test_one_r2_client_per_process() -> None:
+    from api.config import Settings
+    from api.health_checks import r2_from_settings
+
+    settings = Settings(
+        r2_account_id="a", r2_access_key_id="k", r2_secret_access_key="s", r2_bucket="b"
+    )
+    assert r2_from_settings(settings) is r2_from_settings(settings)
