@@ -19,7 +19,13 @@ export const api = createClient<paths>({
 const TOKEN_REUSE_MS = 10 * 60 * 1000;
 let cached: { token: string; until: number } | null = null;
 
-async function apiToken(): Promise<string | null> {
+/** Forget the cached token: call on sign-out, sign-in and account delete, so the next
+ * person in the same tab never sends the last person's token. */
+export function clearApiToken(): void {
+  cached = null;
+}
+
+export async function apiToken(): Promise<string | null> {
   if (cached && cached.until > Date.now()) return cached.token;
   const response = await fetch("/api/auth/token", { credentials: "same-origin" });
   if (!response.ok) return null; // not logged in: the API will answer 401
