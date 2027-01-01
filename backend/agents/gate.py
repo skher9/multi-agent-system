@@ -18,6 +18,7 @@ from dataclasses import dataclass
 
 from pydantic import BaseModel
 
+from agents.diff_parse import parse
 from agents.qa import QaReport
 from agents.quality import scan_code
 from agents.redact import SECRETS
@@ -42,6 +43,24 @@ SHORTCUTS = re.compile(
     r"|catch\s*(?:\([^)]*\))?\s*\{\s*\}"
 )
 SCANS = ("placeholders", "secrets", "shortcuts")
+
+# Secrets only the gate looks for, outside test files: tests and fixtures are full of
+# example passwords and local database URLs, and those aren't leaks.
+GATE_SECRETS = {
+    "connection string with a password": re.compile(
+        r"\b[a-z][a-z0-9+.-]*://[^:/@\s'\"]+:(?![$<{]|password@|pass@|secret@)[^@\s'\"]+@"
+        r"(?!localhost|127\.|0\.0\.0\.0|\[::1\]|host\.docker\.internal)[a-z0-9.-]+",
+        re.IGNORECASE,
+    ),
+    "hard-coded password or secret": re.compile(
+        r"\b(password|passwd|secret|api_?key|access_?token|auth_?token|client_?secret)"
+        r"[\"']?\s*[:=]\s*[\"'](?![$<{]|your|example|changeme|xxx)[^\"'\s]{8,}[\"']",
+        re.IGNORECASE,
+    ),
+}
+TEST_FILE = re.compile(
+    r"(^|/)(tests?|__tests__|e2e|fixtures?|mocks?|__mocks__)/|\.(test|spec|e2e)\.|\.example$"
+)
 
 
 @dataclass(frozen=True)
@@ -74,13 +93,7 @@ class VerifyResult(BaseModel):
 
 def added_lines(diff: str) -> list[AddedLine]:
     """The lines a unified diff adds, with the file each is in."""
-    lines, path = [], ""
-    for line in diff.splitlines():
-        if line.startswith("+++ "):
-            path = line.removeprefix("+++ ").removeprefix("b/")
-        elif line.startswith("+") and path != "/dev/null":
-            lines.append(AddedLine(path, line[1:]))
-    return lines
+    return [AddedLine(f.path, text) for f in parse(diff) if f.path for _, text in f.added]
 
 
 def scan(added: list[AddedLine]) -> dict[str, list[str]]:
@@ -90,7 +103,8 @@ def scan(added: list[AddedLine]) -> dict[str, list[str]]:
     for line in added:
         if PLACEHOLDERS.search(line.text):
             found["placeholders"].append(f"{line.path}: {line.text.strip()[:160]}")
-        for kind, pattern in SECRETS.items():
+        patterns = SECRETS if TEST_FILE.search(line.path) else SECRETS | GATE_SECRETS
+        for kind, pattern in patterns.items():
             if pattern.search(line.text):
                 found["secrets"].append(f"{line.path}: looks like a {kind}")
         if SHORTCUTS.search(line.text):

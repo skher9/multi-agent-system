@@ -21,6 +21,7 @@ from typing import Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from agents import repo_paths
+from agents.diff_parse import parse
 from agents.learner import repo_rules_block
 from agents.loop import EventSink, ignore_events, run_agent
 from agents.planner import Plan
@@ -395,4 +396,4 @@ Scores, and what goes back:
 
 def changed_paths(diff: str) -> list[str]:
     """The files a unified diff changes and keeps (deleted files have nothing to show)."""
-    return [line.removeprefix("+++ b/") for line in diff.splitlines() if line.startswith("+++ b/")]
+    return [f.path for f in parse(diff) if f.path]

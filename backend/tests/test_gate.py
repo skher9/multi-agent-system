@@ -63,19 +63,23 @@ def test_scan_finds_placeholders_and_secrets_without_repeating_the_secret() -> N
     ],
 )
 def test_scan_catches(line: str) -> None:
-    found = scan(added_lines(f"+++ b/a.ts\n+{line}\n"))
+    found = scan(added_lines(one_line_diff("a.ts", line)))
     assert found["placeholders"] or found["secrets"]
+
+
+def one_line_diff(path: str, line: str) -> str:
+    return f"--- a/{path}\n+++ b/{path}\n@@ -0,0 +1 @@\n+{line}\n"
 
 
 @pytest.mark.parametrize(
     "line", ["const rest = items.slice(1)", "// the form keeps the existing value", "skip-link"]
 )
 def test_scan_leaves_ordinary_code_alone(line: str) -> None:
-    assert scan(added_lines(f"+++ b/a.ts\n+{line}\n")) == {
-        "placeholders": [],
-        "secrets": [],
-        "shortcuts": [],
-    }
+    found = scan(added_lines(one_line_diff("a.ts", line)))
+    assert found == {"placeholders": [], "secrets": [], "shortcuts": []}
+
+
+JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U"
 
 
 @pytest.mark.parametrize(
@@ -94,7 +98,7 @@ def test_scan_leaves_ordinary_code_alone(line: str) -> None:
 )
 def test_gate_fails_on_new_skip_or_only(line: str) -> None:
     """Skipping a test or silencing a check isn't fixing the code [F-38, F-115]."""
-    assert scan(added_lines(f"+++ b/a.test.ts\n+{line}\n"))["shortcuts"]
+    assert scan(added_lines(one_line_diff("a.test.ts", line)))["shortcuts"]
 
 
 def test_gate_fails_on_unplanned_test_deletion(
@@ -114,6 +118,41 @@ def test_gate_fails_on_unplanned_test_deletion(
     assert result.failures[-1].endswith(
         "doesn't delete (fix the code or the test instead):\na.test.ts"
     )
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        f'const token = "{JWT}"',
+        'const db = "postgresql://app:s3cr3tPassw0rd@ep-cool-1.aws.neon.tech/app"',
+        'const password = "hunter2hunter2"',
+        "API_KEY: 'a1b2c3d4e5f6g7h8'",
+    ],
+)
+def test_scan_catches_jwts_connection_strings_and_passwords(line: str) -> None:
+    found = scan(added_lines(one_line_diff("src/db.ts", line)))
+    assert found["secrets"]
+    assert "s3cr3t" not in json.dumps(found) and "hunter2" not in json.dumps(found)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'const url = "postgresql://app:pw@localhost:5432/app"',
+        "const url = `postgres://${user}:${password}@${host}/db`",
+        "const password = process.env.DB_PASSWORD",
+        'const password = "your-password-here"',
+    ],
+)
+def test_scan_leaves_local_urls_and_env_reads_alone(line: str) -> None:
+    assert not scan(added_lines(one_line_diff("src/db.ts", line)))["secrets"]
+
+
+def test_example_passwords_in_tests_are_not_secrets() -> None:
+    line = 'await page.fill("#password", "correct-horse-battery")'
+    diff = one_line_diff("e2e/login.spec.ts", f'const password = "correct-horse"; {line}')
+    assert not scan(added_lines(diff))["secrets"]
+    assert scan(added_lines(one_line_diff("e2e/login.spec.ts", f'"{JWT}"')))["secrets"]
 
 
 def test_run_gate_reports_each_check_and_scan(
