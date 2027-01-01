@@ -7,7 +7,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-API_URL="https://api-production-0731.up.railway.app"
+API_URL="https://api-production-fb5a3f25.up.railway.app"
 fail() { echo "✗ $*" >&2; exit 1; }
 step() { echo; echo "▸ $*"; }
 
@@ -31,9 +31,11 @@ fi
 step "Migrating the production database (before the code that needs it)"
 (cd backend && uv run alembic -x target=main upgrade head)
 
-step "Redeploying the API and the worker"
-railway service redeploy --from-source --service api -y
-railway service redeploy --from-source --service worker -y
+step "Deploying the API and the worker (uploads backend/ as it is on main)"
+# Railway commands run from backend/: that's the folder linked to the Railway project.
+cd backend
+railway up . --path-as-root --service api --detach -m "$(git rev-parse --short HEAD)"
+railway up . --path-as-root --service worker --detach -m "$(git rev-parse --short HEAD)"
 
 step "Waiting for both to finish"
 until status=$(railway service status --service api 2>&1 | tail -1)$(railway service status --service worker 2>&1 | tail -1) \
