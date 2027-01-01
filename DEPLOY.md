@@ -40,6 +40,14 @@ in and linked from `backend/`: `cd backend && railway login && railway link`.
 **Why this order:** new code expects the new database tables. Deploying code before its
 migration breaks the requests that use them until the migration runs.
 
+**Migrations must work with the code already running** (expand, then contract): for a
+minute the old API and worker run against the new schema. Add columns nullable or with a
+server default, add tables and indexes freely; drop or rename a column only in a later
+deploy, after no running code reads it. Every migration waits at most 5 s for a lock
+(`alembic/env.py`) and then fails instead of stalling the site: just run it again. On
+main, migrations use `DATABASE_URL_DIRECT` (Neon's direct endpoint) when it is set in
+`backend/.env`.
+
 ## When something goes wrong
 
 - **A deploy failed:** `railway logs --service api` (or `worker`). Fix forward, or roll back

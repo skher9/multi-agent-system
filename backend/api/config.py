@@ -35,6 +35,8 @@ class Settings(BaseSettings):
     # Neon Postgres (connection strings contain the password)
     database_url: SecretStr | None = None
     database_url_test: SecretStr | None = None
+    # Neon's direct (unpooled) endpoint for migrations on main (alembic/env.py); optional
+    database_url_direct: SecretStr | None = None
 
     # Redis: local only, no password
     redis_url: str = "redis://localhost:6379/0"
