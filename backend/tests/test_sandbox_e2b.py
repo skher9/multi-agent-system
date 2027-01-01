@@ -120,9 +120,10 @@ def test_docker_is_used_when_e2b_is_off() -> None:
 
 
 def test_network_modes() -> None:
-    assert sandbox_e2b.network_options("none") == {"allow_internet_access": False}
+    none = sandbox_e2b.network_options("none")["network"]
+    assert none == {"deny_out": ["0.0.0.0/0"], "allow_public_traffic": False}
     npm_only = sandbox_e2b.network_options(sandbox.NETWORK)["network"]
-    assert npm_only == {"allow_out": ["registry.npmjs.org"], "deny_out": ["0.0.0.0/0"]}
+    assert npm_only["allow_out"] == ["registry.npmjs.org"] and npm_only["deny_out"] == ["0.0.0.0/0"]
     with pytest.raises(ValueError, match="unknown sandbox network"):
         sandbox_e2b.network_options("host")
 
@@ -261,3 +262,8 @@ def test_every_folder_the_pipeline_mounts_is_made_by_the_image() -> None:
     from agents import code_graph, recordings
 
     assert {code_graph.CONTAINER_GRAPH_DIR, recordings.MOUNT} <= set(sandbox_e2b.MOUNT_DIRS)
+
+
+def test_network_options_block_public_traffic() -> None:
+    for mode in ("none", sandbox.NETWORK):
+        assert sandbox_e2b.network_options(mode)["network"]["allow_public_traffic"] is False

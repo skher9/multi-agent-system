@@ -71,6 +71,5 @@ def test_health_is_cached(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[int] = []
     monkeypatch.setattr(health_module, "_cached", None)
     checks = {"github": lambda _settings: calls.append(1)}
-    for _ in range(20):
-        report = health_module.cached_checks(checks, get_settings())  # type: ignore[arg-type]
-    assert report.status == "ok" and len(calls) == 1
+    reports = [health_module.cached_checks(checks, get_settings()) for _ in range(20)]  # type: ignore[arg-type]
+    assert all(r.status == "ok" for r in reports) and len(calls) == 1
