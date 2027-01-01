@@ -7,6 +7,7 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { Button, Logo } from "@/components/site";
 import { Card } from "@/components/ui/card";
 import { Field, FormError, INPUT } from "@/components/ui/field";
+import { clearApiToken } from "@/lib/api/client";
 import { authClient } from "@/lib/auth-client";
 import type { SocialProvider } from "@/lib/auth";
 
@@ -46,6 +47,7 @@ export function AuthForm({ mode, providers }: { mode: Mode; providers: SocialPro
     const password = String(form.get("password"));
     // The confirm link lands here once clicked, already logged in
     const callbackURL = "/runs";
+    clearApiToken();
     const { error } =
       mode === "signup"
         ? await authClient.signUp.email({
@@ -94,6 +96,7 @@ export function AuthForm({ mode, providers }: { mode: Mode; providers: SocialPro
     setError("");
     setPending(true);
     // Leaves for Google/GitHub; they send the visitor back to /runs
+    clearApiToken();
     const { error } = await authClient.signIn.social({ provider, callbackURL: "/runs" });
     if (error) {
       setPending(false);

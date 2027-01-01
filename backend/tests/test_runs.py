@@ -8,11 +8,12 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from api.config import Settings
+from api.config import Settings, get_settings
 from api.main import app
 from orchestrator.projects import NotReadyError
 from orchestrator.runner import AlreadyRunningError
 from orchestrator.wiring import NotConfiguredError, open_pipeline
+from tests.conftest import TEST_USER
 from workers import tasks
 from workers.celery_app import celery_app
 
@@ -88,6 +89,7 @@ def test_learn_queues_the_pr(monkeypatch: pytest.MonkeyPatch) -> None:
         "send_task",
         lambda name, args: sent.append((name, args)) or SimpleNamespace(id="j"),
     )
+    monkeypatch.setattr(get_settings(), "agent_owner_auth_id", TEST_USER.id)
     assert client.post("/learn", json={"pr": 3}).status_code == 202
     assert client.post("/learn", json={"pr": 0}).status_code == 422
     assert sent == [("learn_from_pr", [3])]
@@ -173,3 +175,9 @@ def test_new_ticket_needs_a_real_title_and_details(
 ) -> None:
     monkeypatch.setattr(celery_app, "send_task", lambda *a, **k: pytest.fail("queued"))
     assert client.post("/runs/new", json=body).status_code == 422
+
+
+def test_learn_is_owner_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(celery_app, "send_task", lambda *a, **k: pytest.fail("queued"))
+    monkeypatch.setattr(get_settings(), "agent_owner_auth_id", "someone-else")
+    assert client.post("/learn", json={"pr": 3}).status_code == 403

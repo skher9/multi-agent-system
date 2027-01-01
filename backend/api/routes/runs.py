@@ -18,12 +18,12 @@ from pydantic import AfterValidator, BaseModel, StringConstraints
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from api.auth import CurrentUser, User, current_user
+from api.auth import CurrentUser, User, current_user, is_owner
 from api.config import Settings, get_settings
 from api.db import SessionFactory, session_factory
 from api.routes.jobs import JobStarted
 from db.models import AgentRun, EventKind, Feature, LlmCall, Project, RunEvent, Task
-from orchestrator.credits import give_back_run, take_run, unlimited
+from orchestrator.credits import give_back_run, take_run
 from orchestrator.decisions import PlanDecision
 from orchestrator.projects import (
     demo_project_id,
@@ -430,10 +430,6 @@ def decide_plan(
             raise HTTPException(status.HTTP_404_NOT_FOUND, f"no run for {ticket} yet")
     job = celery_app.send_task("decide_plan", args=[ticket, body.model_dump(), project_id])
     return JobStarted(job_id=job.id)
-
-
-def is_owner(user: User) -> bool:
-    return unlimited(user.email, get_settings().agent_owner_email)
 
 
 def _visible(session: Session, user_id: int, project_id: int | None) -> tuple[int, bool]:

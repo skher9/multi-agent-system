@@ -10,6 +10,7 @@ from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
 
+from agents.untrusted import block
 from llm_router.models import Role
 from llm_router.router import LlmRouter
 from services.figma import FigmaLink, find_link
@@ -206,9 +207,8 @@ def _wrap(ticket: JiraTicket) -> str:
         f"Key: {ticket.key}\nType: {ticket.issue_type}\nTitle: {ticket.summary}\n\n"
         f"{ticket.description or '(no description)'}"
     )
-    # A closing tag inside the ticket would end the data section early.
-    body = body.replace("</ticket", "<\\/ticket")
-    return f"<ticket>\n{body}\n</ticket>"
+    # A tag inside the ticket would end the data section early or fake one of ours
+    return block("ticket", body)
 
 
 def _strip_fences(content: str) -> str:

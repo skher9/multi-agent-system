@@ -141,11 +141,19 @@ def close(workspace: Path | None) -> None:
 
 
 def network_options(network: str) -> dict[str, Any]:
-    """Sandbox.create arguments for our two network modes."""
+    """Sandbox.create arguments for our two network modes. Both keep the sandbox's URLs
+    private (allow_public_traffic False: E2B asks for auth), so an app an agent starts
+    isn't reachable from the internet."""
     if network == "none":
-        return {"allow_internet_access": False}
+        return {"network": {"deny_out": [ALL_TRAFFIC], "allow_public_traffic": False}}
     if network == NETWORK:
-        return {"network": {"allow_out": [NPM_REGISTRY], "deny_out": [ALL_TRAFFIC]}}
+        return {
+            "network": {
+                "allow_out": [NPM_REGISTRY],
+                "deny_out": [ALL_TRAFFIC],
+                "allow_public_traffic": False,
+            }
+        }
     raise ValueError(f"unknown sandbox network: {network!r}")
 
 

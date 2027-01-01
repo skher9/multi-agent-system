@@ -124,7 +124,9 @@ export default function PrivacyPage() {
       <Section title="Security">
         <p>
           All traffic uses HTTPS. Agent code runs in a throwaway sandbox that has none of our keys
-          and can reach nothing on the internet except the npm package registry.
+          and can reach nothing on the internet except the npm package registry, which it needs to
+          install packages. Its web addresses are private, so an app it starts can&apos;t be opened
+          by anyone else.
         </p>
       </Section>
 

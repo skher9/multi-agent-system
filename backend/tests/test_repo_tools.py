@@ -263,3 +263,29 @@ def test_a_second_install_is_skipped_until_the_lockfile_changes(
     assert len(commands) == 2
     assert first.time_summary().startswith("Sandbox time: install ")
     assert RepoTools(workspace).time_summary() == ""
+
+
+def test_search_and_list_never_show_secrets_files(tools: RepoTools, repo: Path) -> None:
+    (repo / ".ENV.local").write_text("SECRET=1\n")
+    (repo / ".npmrc").write_text("//registry.npmjs.org/:_authToken=SECRET\n")
+    (repo / "certs").mkdir()
+    (repo / "certs" / "server.PEM").write_text("SECRET\n")
+    assert call(tools, "search", text="SECRET") == "no matches"
+    listing = call(tools, "list_files")
+    assert (
+        ".env" not in listing.lower() and ".npmrc" not in listing and ".pem" not in listing.lower()
+    )
+    for path in (".ENV.local", ".Env", ".npmrc", "certs/server.PEM"):
+        assert call(tools, "read_file", path=path).startswith("ERROR: secret files")
+    assert call(tools, "search", text="").startswith("ERROR: bad arguments")
+
+
+def test_tool_output_has_tokens_redacted(tools: RepoTools, repo: Path) -> None:
+    key = "sk-or-v1-" + "a" * 40
+    (repo / "config.ts").write_text(
+        f'const key = "{key}";\nconst db = "postgresql://app:hunter2@db.example/app";\n'
+    )
+    out = call(tools, "read_file", path="config.ts")
+    assert key not in out and "[redacted API key (sk-...)]" in out
+    assert "hunter2" not in out and "postgresql://app:[redacted]@db.example/app" in out
+    assert key not in call(tools, "search", text="const")

@@ -20,6 +20,7 @@ from pydantic import BaseModel
 
 from agents.qa import QaReport
 from agents.quality import scan_code
+from agents.redact import SECRETS
 from agents.repo_tools import BUILD_CHECK, CHECKS, RepoTools
 from services.workspace import Workspace
 
@@ -31,15 +32,6 @@ PLACEHOLDERS = re.compile(
     r"|(implementation|your code) (goes )?here",
     re.IGNORECASE,
 )
-SECRETS = {
-    "AWS access key": re.compile(r"AKIA[0-9A-Z]{16}"),
-    "GitHub token": re.compile(r"gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{40,}"),
-    "API key (sk-...)": re.compile(r"\bsk-(or-|proj-|ant-)?[A-Za-z0-9_-]{24,}"),
-    "Stripe live key": re.compile(r"\b[sr]k_live_[A-Za-z0-9]{16,}"),
-    "Slack token": re.compile(r"xox[abposr]-[A-Za-z0-9-]{10,}"),
-    "Google API key": re.compile(r"AIza[0-9A-Za-z_-]{35}"),
-    "private key": re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
-}
 SCANS = ("placeholders", "secrets")
 
 

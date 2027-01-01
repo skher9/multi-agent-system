@@ -93,3 +93,26 @@ def test_without_website_url_the_api_refuses_everyone(monkeypatch: pytest.Monkey
 
 def test_health_stays_public() -> None:
     assert client.get("/health").status_code in (200, 503)  # never 401
+
+
+def test_owner_is_matched_by_login_id_then_by_verified_email(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = get_settings()
+    monkeypatch.setattr(settings, "agent_owner_email", "owner@example.com")
+    monkeypatch.setattr(settings, "agent_owner_auth_id", None)
+    User, is_owner = auth.User, auth.is_owner
+    verified = User(id="u-1", email="Owner@example.com", name="O", email_verified=True)
+    unverified = User(id="u-2", email="owner@example.com", name="X")
+    assert is_owner(verified)
+    assert not is_owner(unverified)  # anyone can type the owner's address
+
+    monkeypatch.setattr(settings, "agent_owner_auth_id", "u-1")
+    assert is_owner(verified)
+    assert not is_owner(User(id="u-3", email="owner@example.com", name="X", email_verified=True))
+
+
+def test_email_counts_as_verified_only_when_the_token_says_true() -> None:
+    assert auth.current_user(f"Bearer {token(email_verified=True)}").email_verified
+    assert not auth.current_user(f"Bearer {token(email_verified='true')}").email_verified
+    assert not auth.current_user(f"Bearer {token()}").email_verified  # older tokens

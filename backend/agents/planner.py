@@ -24,6 +24,7 @@ from agents.loop import EventSink, ignore_events, run_agent
 from agents.project_context import project_context
 from agents.repo_tools import READ_ONLY_TOOLS, TOOL_ARGS, RepoTools, definitions
 from agents.ticket_reader import TicketSpec
+from agents.untrusted import escape
 from llm_router.models import Role
 from llm_router.router import LlmRouter
 from services.workspace import Workspace
@@ -322,12 +323,13 @@ def _task(spec: TicketSpec, workspace: Workspace, graph: CodeGraphFiles, feedbac
     relevant = ticket_code_map(graph.graph_json, spec) or "- (the code graph has no files)"
     criteria = "\n".join(f"{n}. {c}" for n, c in enumerate(spec.acceptance_criteria, 1))
     requirements = "\n".join(f"- {r}" for r in spec.requirements)
+    criteria, requirements, relevant = escape(criteria), escape(requirements), escape(relevant)
     return f"""\
 {context}
 
 <ticket>
-Title: {spec.title}
-Summary: {spec.summary}
+Title: {escape(spec.title)}
+Summary: {escape(spec.summary)}
 Requirements:
 {requirements}
 Acceptance criteria:
@@ -341,7 +343,7 @@ the full list.
 </relevant_files>
 
 <code_graph_report>
-{report}
+{escape(report)}
 </code_graph_report>{_feedback(feedback)}"""
 
 
@@ -351,7 +353,7 @@ def _feedback(feedback: str) -> str:
     return f"""
 
 <plan_feedback>
-{feedback.strip()}
+{escape(feedback.strip())}
 </plan_feedback>"""
 
 

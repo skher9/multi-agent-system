@@ -5,6 +5,7 @@ import { useState } from "react";
 
 import { FormError } from "@/components/ui/field";
 import { Button } from "@/components/site";
+import { clearApiToken } from "@/lib/api/client";
 import { authClient } from "@/lib/auth-client";
 
 /** Deletes the account after a second click. Better Auth wants a login from the last day. */
@@ -17,6 +18,7 @@ export function DeleteAccount() {
   async function remove() {
     setError("");
     setPending(true);
+    clearApiToken();
     const { error } = await authClient.deleteUser();
     setPending(false);
     if (error?.code === "SESSION_EXPIRED") {

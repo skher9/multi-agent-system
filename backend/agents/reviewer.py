@@ -28,6 +28,7 @@ from agents.project_context import file_blocks, project_context
 from agents.repo_tools import READ_ONLY_TOOLS, TOOL_ARGS, RepoTools, definitions
 from agents.rubric import AREAS, FLOOR, AreaScore, find_quote, rubric_text
 from agents.ticket_reader import TicketSpec
+from agents.untrusted import escape
 from llm_router.models import Role
 from llm_router.router import LlmRouter
 from services.workspace import Workspace
@@ -230,6 +231,7 @@ def _task(
     changes = "\n".join(f"- {c.action} {c.path}: {c.what}" for c in plan.changes)
     conventions = "\n".join(f"- {c.what} (see {c.example})" for c in plan.conventions)
     changed = changed_paths(diff)
+    criteria, changes, conventions = escape(criteria), escape(changes), escape(conventions)
     task = f"""\
 <rubric>
 {rubric_text()}
@@ -243,8 +245,8 @@ The changed files in full, as they are on the branch now:
 </changed_files>
 
 <ticket>
-Title: {spec.title}
-Summary: {spec.summary}
+Title: {escape(spec.title)}
+Summary: {escape(spec.summary)}
 Acceptance criteria:
 {criteria}
 </ticket>
@@ -255,19 +257,19 @@ Changes:
 Conventions:
 {conventions or "- follow the surrounding code"}
 BE/FE contract:
-{plan.contract or "- none"}
+{escape(plan.contract) or "- none"}
 </plan>
 
 <developer_summary>
-{dev_summary}
+{escape(dev_summary)}
 </developer_summary>
 
 <diff>
-{diff}
+{escape(diff)}
 </diff>"""
     if previous is not None:
         issues = "\n".join(f"- {i.path}: {i.problem} Fix: {i.fix}" for i in previous.issues)
-        task += f"\n\n<previous_review>\n{issues}\n</previous_review>"
+        task += f"\n\n<previous_review>\n{escape(issues)}\n</previous_review>"
     return task
 
 

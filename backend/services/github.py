@@ -4,6 +4,7 @@ Repos are named "owner/name" and checked before they go into a URL path.
 """
 
 from dataclasses import dataclass
+from typing import Any
 
 import httpx2
 
@@ -32,6 +33,9 @@ class RepoAccess:
     repo: str  # owner/name, as GitHub spells it
     private: bool
     can_push: bool  # the token's user may push branches (needed to open PRs)
+    # A classic token with "workflow" scope could push CI files that run with the repo's
+    # secrets. Fine-grained tokens don't report scopes (GitHub sends no X-OAuth-Scopes).
+    workflow_scope: bool = False
 
 
 class RepoNotFoundError(Exception):
@@ -40,6 +44,9 @@ class RepoNotFoundError(Exception):
 
 # Comments our own pipeline posts start with this; they're not human feedback
 AGENT_MARK = "🤖"
+# GitHub's author_association values for the repo's own people
+TRUSTED_AUTHORS = {"OWNER", "MEMBER", "COLLABORATOR"}
+MAX_PAGES = 10  # 1,000 comments of each kind: far more than any PR has
 
 
 class GitHubClient:
@@ -116,9 +123,10 @@ class GitHubClient:
         return PullRequestInfo(pr["title"], pr["html_url"], bool(pr.get("merged_at")))
 
     def human_comments(self, repo: str, number: int) -> list[str]:
-        """Every comment people left on a PR: the conversation, review summaries, and
-        comments on lines of code (with their file). Our pipeline's own comments
-        (starting with 🤖, e.g. "### 🤖 Review 1") are left out."""
+        """Every comment the repo's own people left on a PR: the conversation, review
+        summaries, and comments on lines of code (with their file). Left out: strangers
+        (on a public repo anyone can comment, and these become rules agents follow),
+        bots, and our pipeline's own comments (starting with 🤖, e.g. "### 🤖 Review 1")."""
         base = f"/repos/{_checked(repo)}"
         found: list[str] = []
         for path, has_file in (
@@ -126,14 +134,28 @@ class GitHubClient:
             (f"{base}/pulls/{number}/reviews", False),
             (f"{base}/pulls/{number}/comments", True),
         ):
-            response = self._http.get(path, params={"per_page": 100})
-            response.raise_for_status()
-            for item in response.json():
+            for item in self._all_pages(path):
                 body = (item.get("body") or "").strip()
                 if not body or body.lstrip("# ").startswith(AGENT_MARK):
                     continue
+                if item.get("author_association") not in TRUSTED_AUTHORS:
+                    continue
+                if (item.get("user") or {}).get("type") == "Bot":
+                    continue
                 found.append(f"{item['path']}: {body}" if has_file else body)
         return found
+
+    def _all_pages(self, path: str) -> list[dict[str, Any]]:
+        """Every item of a GitHub list endpoint, following pages (100 a page)."""
+        items: list[dict[str, Any]] = []
+        for page in range(1, MAX_PAGES + 1):
+            response = self._http.get(path, params={"per_page": 100, "page": page})
+            response.raise_for_status()
+            batch = response.json()
+            items += batch
+            if len(batch) < 100:
+                break
+        return items
 
     def comment_on_pull_request(self, repo: str, number: int, body: str) -> None:
         # A PR is an issue too; this is the PR's main conversation thread.
@@ -149,10 +171,12 @@ class GitHubClient:
         response.raise_for_status()
         data = response.json()
         permissions = data.get("permissions") or {}
+        scopes = {s.strip() for s in response.headers.get("x-oauth-scopes", "").split(",")}
         return RepoAccess(
             data["full_name"],
             bool(data.get("private")),
             bool(permissions.get("push") or permissions.get("admin")),
+            workflow_scope="workflow" in scopes,
         )
 
     def login(self) -> str:

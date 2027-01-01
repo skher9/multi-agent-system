@@ -16,11 +16,11 @@ from fastapi import APIRouter, Depends, HTTPException, Response, status
 from pydantic import BaseModel, SecretStr, StringConstraints, field_validator
 from sqlalchemy.orm import Session, sessionmaker
 
-from api.auth import CurrentUser, current_user
+from api.auth import CurrentUser, current_user, is_owner
 from api.config import get_settings
 from api.db import SessionFactory
 from db.models import IntegrationKind
-from orchestrator.credits import runs_left, unlimited
+from orchestrator.credits import runs_left
 from orchestrator.projects import connect, disconnect, ensure_user, integrations, own_project
 from services.github import GitHubClient, RepoNotFoundError
 from services.jira import PROJECT_KEY, JiraClient, TicketNotFoundError
@@ -149,6 +149,11 @@ def connect_github(body: GitHubConnect, user: CurrentUser, factory: SessionFacto
         github.close()
     if not access.can_push:
         raise _bad(f"{login} can't push to {access.repo}, so agents couldn't open a PR there.")
+    if access.workflow_scope:
+        raise _bad(
+            "This token has the workflow scope, so it could change GitHub Actions. Make one "
+            "without it (agents never need to edit workflows)."
+        )
     user_id = ensure_user(factory, user.id, user.email)
     connect(
         factory,
@@ -224,7 +229,7 @@ class Credits(BaseModel):
 @router.get("/credits")
 def credits(user: CurrentUser, factory: SessionFactory) -> Credits:
     settings = get_settings()
-    if unlimited(user.email, settings.agent_owner_email):
+    if is_owner(user):
         return Credits(left=None, total=settings.free_runs)
     user_id = ensure_user(factory, user.id, user.email)
     return Credits(left=runs_left(factory, user_id, settings.free_runs), total=settings.free_runs)

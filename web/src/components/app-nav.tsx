@@ -6,6 +6,7 @@ import { Suspense } from "react";
 import { Button } from "@/components/button";
 import { Logo } from "@/components/site";
 import { NavPill } from "@/components/ui/nav-pill";
+import { clearApiToken } from "@/lib/api/client";
 import { authClient } from "@/lib/auth-client";
 
 const LINKS = [
@@ -64,6 +65,7 @@ function AppNavBar() {
             variant="ghost"
             size="sm"
             onClick={async () => {
+              clearApiToken();
               await authClient.signOut();
               router.push("/");
               router.refresh();

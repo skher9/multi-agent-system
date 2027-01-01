@@ -13,7 +13,7 @@ export interface paths {
         };
         /**
          * Health
-         * @description Check every external service. 200 if all are ok, 503 otherwise.
+         * @description Every external service's status (cached 30 s). 200 if all are ok, 503 otherwise.
          */
         get: operations["health_health_get"];
         put?: never;

@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from agents import repo_paths
+from agents.untrusted import block
 from services.figma import FigmaClient, FigmaError, FigmaFrame, FigmaLink
 
 ASSET_DIR = "public/figma"  # Next.js serves public/ at the site root
@@ -98,7 +99,7 @@ Layers:
 def design_block(design: Design | None) -> str:
     if design is None:
         return ""
-    return f"\n\n<design>\n{design.spec}\n</design>"
+    return "\n\n" + block("design", design.spec)
 
 
 # --- assets ---------------------------------------------------------------------------

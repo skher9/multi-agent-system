@@ -68,6 +68,7 @@ class Settings(BaseSettings):
     # v1 pipeline: the one repo agents work on, and who owns its project in the database
     agent_repo: str | None = None  # GitHub owner/name, e.g. skher9/agent-playground
     agent_owner_email: str | None = None
+    agent_owner_auth_id: str | None = None  # the owner's login user id (JWT sub); wins over email
     # The Jira project the demo's tickets live in, e.g. KAN (for board links)
     jira_project_key: str | None = None
 
