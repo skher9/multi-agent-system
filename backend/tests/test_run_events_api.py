@@ -90,6 +90,18 @@ def test_recent_runs_lists_the_ticket_with_its_pr(
     assert "cost_inr" not in mine  # spend stays internal
 
 
+def test_board_shows_the_newest_pr(ticket: tuple[str, int], factory: sessionmaker[Session]) -> None:
+    """Newest by when it was recorded: as text, pull/9 sorts after pull/12."""
+    key, feature_id = ticket
+    for number in (9, 12):
+        url = f"https://github.com/o/r/pull/{number}"
+        record_event(
+            factory, feature_id, EventKind.NODE_FINISHED, {"node": "open_pr", "pr_url": url}
+        )
+    mine = next(r for r in client.get("/runs").json() if r["ticket"] == key)
+    assert mine["pr_url"].endswith("/pull/12")
+
+
 def test_timeline_links_to_ticket_repo_and_branch(
     ticket: tuple[str, int], factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
 ) -> None:

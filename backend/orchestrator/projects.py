@@ -100,10 +100,10 @@ def own_project(session: Session, user_id: int) -> Project | None:
     )
 
 
-def visible_project_ids(session: Session, settings: Settings, user_id: int) -> list[int]:
-    """Projects whose runs this user may see: the demo, and every project of their own
-    (also ones whose GitHub they have since disconnected: the history is theirs)."""
-    demo = demo_project_id(session, settings)
+def visible_project_ids(session: Session, user_id: int, demo: int | None) -> list[int]:
+    """Projects whose runs this user may see: the demo (its id, from demo_project_id,
+    which the caller already has), and every project of their own (also ones whose GitHub
+    they have since disconnected: the history is theirs)."""
     rows = session.scalars(
         select(Project.id).where(or_(Project.user_id == user_id, Project.id == demo))
     )

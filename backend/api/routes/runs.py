@@ -359,18 +359,20 @@ def recent_runs(user: CurrentUser, factory: SessionFactory) -> list[RunSummary]:
             select(Feature)
             .where(
                 Feature.jira_key.is_not(None),
-                Feature.project_id.in_(visible_project_ids(session, settings, user_id)),
+                Feature.project_id.in_(visible_project_ids(session, user_id, demo)),
                 runs_visible_to(user_id, demo, owner=is_owner(user)),
             )
             .order_by(Feature.updated_at.desc())
             .limit(RECENT_RUNS)
         ).all()
         ids = [f.id for f in features]
+        # Each feature's newest PR by event id: not max() of the text, where pull/9 > pull/12
         prs = dict(
             session.execute(
-                select(RunEvent.feature_id, func.max(RunEvent.data["pr_url"].astext))
+                select(RunEvent.feature_id, RunEvent.data["pr_url"].astext)
                 .where(RunEvent.feature_id.in_(ids), RunEvent.data.has_key("pr_url"))
-                .group_by(RunEvent.feature_id)
+                .order_by(RunEvent.feature_id, RunEvent.id.desc())
+                .distinct(RunEvent.feature_id)
             ).all()
         )
         latest_box = (
@@ -568,6 +570,6 @@ def _visible(session: Session, user_id: int, project_id: int | None) -> tuple[in
     settings = get_settings()
     demo = demo_project_id(session, settings)
     wanted = project_id or demo
-    if wanted is None or wanted not in visible_project_ids(session, settings, user_id):
+    if wanted is None or wanted not in visible_project_ids(session, user_id, demo):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "no such project")
     return wanted, wanted == demo
