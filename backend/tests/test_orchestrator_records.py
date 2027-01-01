@@ -166,7 +166,13 @@ def test_run_ticket_records_the_whole_run(factory: sessionmaker[Session], projec
             ("node_started", {"node": "read_ticket"}),
             (
                 "node_finished",
-                {"node": "read_ticket", "ticket_status": "blocked", "criteria": 0, "questions": 2},
+                {
+                    "node": "read_ticket",
+                    "ticket_status": "blocked",
+                    "criteria": 0,
+                    "questions": 2,
+                    "asked": ["Which pages are in scope?", "Is there a design to match?"],
+                },
             ),
             ("node_started", {"node": "post_questions"}),
             ("node_finished", {"node": "post_questions"}),

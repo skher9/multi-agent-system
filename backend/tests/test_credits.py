@@ -1,17 +1,24 @@
 """Free runs: each account may start settings.free_runs runs; the owner has no limit."""
 
+import uuid
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from api.auth import User
 from api.config import get_settings
 from api.main import app
-from orchestrator.credits import unlimited
+from db.models import Feature, Project
+from orchestrator.credits import refund_job, unlimited
 from orchestrator.projects import ensure_user, record_demo_run
+from orchestrator.records import ensure_project, start_delivery
+from services.workspace import github_remote
 from tests.test_own_project import act_as, factory, test_db_url, users  # noqa: F401  (fixtures)
 from workers.celery_app import celery_app
 
@@ -20,14 +27,28 @@ pytestmark = pytest.mark.skipif(test_db_url is None, reason="DATABASE_URL_TEST n
 
 
 @pytest.fixture
-def queue(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+def queue(
+    monkeypatch: pytest.MonkeyPatch,
+    factory: sessionmaker[Session],  # noqa: F811
+) -> Iterator[list[str]]:
+    """Jobs queued (their tickets), on a demo project of this test's own."""
     sent: list[str] = []
+    repo = f"test-owner/demo-{uuid.uuid4().hex[:8]}"
     monkeypatch.setattr(
-        celery_app, "send_task", lambda name, args: sent.append(args[0]) or SimpleNamespace(id="j")
+        celery_app,
+        "send_task",
+        lambda name, args, task_id: sent.append(args[0]) or SimpleNamespace(id=task_id),
     )
+    monkeypatch.setattr(get_settings(), "agent_repo", repo)
     monkeypatch.setattr(get_settings(), "free_runs", 2)
     monkeypatch.setattr(get_settings(), "agent_owner_email", "owner@example.com")
-    return sent
+    # Made up front, as the live demo's is: two first requests at once could make two
+    ensure_project(
+        factory, owner_email="owner@example.com", name="demo", repo_url=github_remote(repo)
+    )
+    yield sent
+    with factory.begin() as session:  # its features go with it
+        session.execute(delete(Project).where(Project.code_repo_url == github_remote(repo)))
 
 
 def own(factory: sessionmaker[Session], user: User, *tickets: str) -> None:  # noqa: F811
@@ -64,7 +85,7 @@ def test_a_run_that_cant_be_queued_is_given_back(
 ) -> None:
     own(factory, users[0], "KAN-4")
 
-    def broken(name: str, args: list[Any]) -> None:
+    def broken(name: str, args: list[Any], task_id: str) -> None:
         raise ConnectionError("redis down")
 
     monkeypatch.setattr(celery_app, "send_task", broken)
@@ -148,3 +169,82 @@ def test_a_ticket_already_running_is_refused_without_using_a_run(
     refused = client.post("/runs", json={"ticket": "KAN-7"})
     assert refused.status_code == 409 and "already running" in refused.json()["detail"]
     assert queue == [] and client.get("/me/credits").json()["left"] == 2
+
+
+def test_a_double_click_uses_one_run(
+    users: list[User],  # noqa: F811
+    queue: list[str],
+    factory: sessionmaker[Session],  # noqa: F811
+) -> None:
+    own(factory, users[0], "KAN-4")
+    for _ in range(2):  # the second replaces the first job before any worker took it
+        assert client.post("/runs", json={"ticket": "KAN-4"}).status_code == 202
+    assert client.get("/me/credits").json()["left"] == 1
+
+
+def test_concurrent_double_posts_use_one_run(
+    users: list[User],  # noqa: F811
+    queue: list[str],
+    factory: sessionmaker[Session],  # noqa: F811
+) -> None:
+    own(factory, users[0], "KAN-4")
+    with ThreadPoolExecutor(2) as pool:
+        codes = list(pool.map(lambda _: client.post("/runs", json={"ticket": "KAN-4"}), range(2)))
+    assert [c.status_code for c in codes] == [202, 202]
+    assert client.get("/me/credits").json()["left"] == 1
+
+
+def test_a_refund_happens_once_and_never_after_a_redelivery(
+    users: list[User],  # noqa: F811
+    queue: list[str],
+    factory: sessionmaker[Session],  # noqa: F811
+) -> None:
+    own(factory, users[0], "KAN-4", "KAN-5")
+    first = client.post("/runs", json={"ticket": "KAN-4"}).json()["job_id"]
+    second = client.post("/runs", json={"ticket": "KAN-5"}).json()["job_id"]
+    assert client.get("/me/credits").json()["left"] == 0
+    with factory() as session:
+        features = {
+            f.jira_key: f.id
+            for f in session.scalars(
+                select(Feature).where(Feature.last_task_id.in_([first, second]))
+            )
+        }
+    start_delivery(factory, features["KAN-4"], first)
+    assert refund_job(factory, first) and not refund_job(factory, first)
+    start_delivery(factory, features["KAN-5"], second)
+    start_delivery(factory, features["KAN-5"], second)  # handed out again: it ran before
+    assert not refund_job(factory, second)
+    assert client.get("/me/credits").json()["left"] == 1
+
+
+def test_run_on_a_paused_ticket_is_409(
+    users: list[User],  # noqa: F811
+    queue: list[str],
+    factory: sessionmaker[Session],  # noqa: F811
+) -> None:
+    own(factory, users[0], "KAN-8")
+    job = client.post("/runs", json={"ticket": "KAN-8"}).json()["job_id"]
+    with factory.begin() as session:
+        feature = session.scalars(select(Feature).where(Feature.last_task_id == job)).one()
+        feature.status = "waiting_for_plan_approval"
+    refused = client.post("/runs", json={"ticket": "KAN-8"})
+    assert refused.status_code == 409 and "plan waiting" in refused.json()["detail"]
+    assert queue == ["KAN-8"] and client.get("/me/credits").json()["left"] == 1
+
+
+def test_no_runs_left_writes_no_ticket(
+    users: list[User],  # noqa: F811
+    queue: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    factory: sessionmaker[Session],  # noqa: F811
+) -> None:
+    import api.routes.runs as runs
+
+    FakeJira.made.clear()
+    monkeypatch.setattr(runs, "demo_jira", lambda settings: FakeJira())
+    monkeypatch.setattr(get_settings(), "jira_project_key", "KAN")
+    monkeypatch.setattr(get_settings(), "free_runs", 0)
+    body = {"title": "Add a contact page", "details": "A form with name and email that thanks you"}
+    refused = client.post("/runs/new", json=body)
+    assert refused.status_code == 403 and FakeJira.made == [] and queue == []

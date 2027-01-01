@@ -125,16 +125,15 @@ def pr_comment(pr_url: str) -> dict[str, Any]:
 
 
 def problem_comment(problem: str) -> dict[str, Any]:
-    """The Jira comment (ADF) when the developer stopped because the plan can't be built."""
+    """The Jira comment (ADF) when the run stopped because the work can't be finished as
+    planned (any box: planner, developer, checks, a design that can't be read)."""
     return {
         "type": "doc",
         "version": 1,
         "content": [
             {
                 "type": "paragraph",
-                "content": [
-                    {"type": "text", "text": "🤖 The developer stopped and needs a human:"}
-                ],
+                "content": [{"type": "text", "text": "🤖 The run stopped and needs a human:"}],
             },
             {"type": "paragraph", "content": [{"type": "text", "text": problem}]},
         ],

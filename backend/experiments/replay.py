@@ -9,6 +9,7 @@ run of the ticket is kept. Run the round with --qa so the replay has test record
 
 import argparse
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +28,16 @@ def latest_run(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     starts = [i for i, event in enumerate(events) if event["kind"] == "run_started"]
     kept = events[starts[-1] :] if starts else events
     return [{**event, "id": number} for number, event in enumerate(kept, start=1)]
+
+
+# A recording's host: the API's address when it was recorded, which can change
+RECORDING_HOST = re.compile(r"https?://[^/\"]+(?=/recordings/)")
+
+
+def relative_recordings(text: str) -> str:
+    """Recording links without their host: the website adds the API's current address
+    (web/src/lib/runs/tests.ts), so a move to a new host doesn't break the replay."""
+    return RECORDING_HOST.sub("", text)
 
 
 def main() -> None:
@@ -68,6 +79,7 @@ def main() -> None:
     replay = {"ticket": key, "title": title, "prUrl": None, "events": latest_run(events)}
     # The benchmark's internal key means nothing to visitors; it appears in a few step texts
     text = json.dumps(replay, indent=1, ensure_ascii=False).replace(key, args.show_as)
+    text = relative_recordings(text)
     args.out.write_text(text + "\n")
     print(f"{len(replay['events'])} events -> {args.out}")
 

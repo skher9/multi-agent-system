@@ -27,7 +27,9 @@ def no_credit_check(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
     monkeypatch.setattr(runs, "session_factory", lambda: nullcontext)
     monkeypatch.setattr(runs, "ensure_user", lambda factory, auth_id, email: 1)
-    monkeypatch.setattr(runs, "take_run", lambda factory, user_id, free_runs: True)
+    monkeypatch.setattr(runs, "queue_job", lambda factory, feature_id, task_id, **_: None)
+    monkeypatch.setattr(runs, "ensure_feature", lambda factory, project_id, ticket: 7)
+    monkeypatch.setattr(runs, "_status_of", lambda session, project_id, ticket: "new")
     monkeypatch.setattr(runs, "record_demo_run", lambda factory, user_id, ticket: None)
     monkeypatch.setattr(runs, "_visible", lambda session, user_id, project_id: (1, True))
     monkeypatch.setattr(runs, "started_demo_run", lambda session, user_id, ticket: True)
@@ -40,14 +42,16 @@ def no_credit_check(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 def test_start_run_queues_the_ticket(monkeypatch: pytest.MonkeyPatch) -> None:
     sent: list[tuple[str, list[Any]]] = []
 
-    def fake_send(name: str, args: list[Any]) -> SimpleNamespace:
+    def fake_send(name: str, args: list[Any], task_id: str) -> SimpleNamespace:
         sent.append((name, args))
-        return SimpleNamespace(id="job-9")
+        ids.append(task_id)
+        return SimpleNamespace(id=task_id)
 
+    ids: list[str] = []
     monkeypatch.setattr(celery_app, "send_task", fake_send)
     response = client.post("/runs", json={"ticket": "KAN-4"})
     assert response.status_code == 202
-    assert response.json() == {"job_id": "job-9"}
+    assert response.json() == {"job_id": ids[0]}
     assert sent == [("run_ticket", ["KAN-4", False, "", None])]
     design = "https://www.figma.com/design/AbC123xyz456/Shop?node-id=1-2"
     response = client.post("/runs", json={"ticket": "KAN-4", "figma_url": f" {design} "})
@@ -75,7 +79,12 @@ def test_plan_decision_queues_the_answer(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setattr(
         celery_app,
         "send_task",
-        lambda name, args: sent.append((name, args)) or SimpleNamespace(id="j"),
+        lambda name, args, task_id: sent.append((name, args)) or SimpleNamespace(id=task_id),
+    )
+    import api.routes.runs as runs
+
+    monkeypatch.setattr(
+        runs, "_status_of", lambda session, project_id, ticket: "waiting_for_plan_approval"
     )
     body = {"decision": "revise", "feedback": "Use the existing Button"}
     assert client.post("/runs/KAN-4/plan-decision", json=body).status_code == 202
@@ -181,3 +190,94 @@ def test_learn_is_owner_only(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(celery_app, "send_task", lambda *a, **k: pytest.fail("queued"))
     monkeypatch.setattr(get_settings(), "agent_owner_auth_id", "someone-else")
     assert client.post("/learn", json={"pr": 3}).status_code == 403
+
+
+@contextmanager
+def fake_pipeline(settings: Any, project_id: int | None = None):
+    yield SimpleNamespace(factory=None, project_id=1)
+
+
+@pytest.fixture
+def job_records(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[Any]]:
+    """The worker's job bookkeeping, faked: deliveries, refunds and status writes."""
+    seen: dict[str, list[Any]] = {"refunds": [], "status": [], "deliveries": [2]}
+    monkeypatch.setattr(tasks, "open_pipeline", fake_pipeline)
+    monkeypatch.setattr(tasks, "_factory", lambda: None)
+    monkeypatch.setattr(tasks, "ensure_feature", lambda factory, project_id, key: 7)
+    monkeypatch.setattr(
+        tasks, "start_delivery", lambda factory, feature_id, task_id: seen["deliveries"][0]
+    )
+    monkeypatch.setattr(
+        tasks, "refund_job", lambda factory, task_id: seen["refunds"].append(task_id) or True
+    )
+    monkeypatch.setattr(tasks, "claim_feature", lambda factory, feature_id: "token")
+    monkeypatch.setattr(
+        tasks,
+        "update_feature",
+        lambda factory, fid, status, run_token: seen["status"].append(status),
+    )
+    monkeypatch.setattr(tasks, "record_event", lambda *a, **k: None)
+    return seen
+
+
+@pytest.mark.parametrize(
+    ("outcome", "refunded"),
+    [
+        ("already_running", True),
+        ("blocked", True),  # the reader asked questions: nothing was built
+        ("waiting_for_plan_approval", False),  # the planner's pause: the run goes on later
+        ("ready_to_merge", False),
+    ],
+)
+def test_the_credit_comes_back_only_when_nothing_was_built(
+    job_records: dict[str, list[Any]], outcome: str, refunded: bool
+) -> None:
+    def work(pipeline: Any) -> str:
+        if outcome == "already_running":
+            raise AlreadyRunningError("KAN-4")
+        return outcome
+
+    assert tasks._job("job-1", "KAN-4", None, work) == outcome
+    assert job_records["refunds"] == (["job-1"] if refunded else [])
+
+
+def test_a_disconnected_project_gives_the_credit_back(
+    job_records: dict[str, list[Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    @contextmanager
+    def not_ready(settings: Any, project_id: int | None = None):
+        raise NotReadyError("connect both Jira and GitHub first")
+        yield
+
+    monkeypatch.setattr(tasks, "open_pipeline", not_ready)
+    assert tasks._job("job-1", "ACME-1", 5, lambda p: pytest.fail("ran")) == "not_connected"
+    assert job_records["refunds"] == ["job-1"]
+
+
+def test_a_replaced_job_is_dropped(job_records: dict[str, list[Any]]) -> None:
+    job_records["deliveries"][0] = None
+    assert tasks._job("old-job", "KAN-4", None, lambda p: pytest.fail("ran")) == "superseded"
+    assert job_records["refunds"] == []  # its run was given back when it was replaced
+
+
+def test_redelivered_task_is_failed_after_max_deliveries(
+    job_records: dict[str, list[Any]],
+) -> None:
+    job_records["deliveries"][0] = tasks.MAX_DELIVERIES + 1
+    assert tasks._job("job-1", "KAN-4", None, lambda p: pytest.fail("ran")) == "failed"
+    assert job_records["status"] == ["failed"] and job_records["refunds"] == []
+
+
+def test_an_interrupted_run_goes_back_on_the_queue(job_records: dict[str, list[Any]]) -> None:
+    from celery.exceptions import Reject
+
+    with pytest.raises(Reject) as rejected:
+        tasks._job("job-1", "KAN-4", None, lambda p: "interrupted")
+    assert rejected.value.requeue is True
+
+
+def test_shutdown_interrupts_the_live_runs(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[int] = []
+    monkeypatch.setattr(tasks, "interrupt_live_runs", lambda: calls.append(1) or 1)
+    tasks._stop_live_runs(sig="SIGTERM")
+    assert calls == [1]

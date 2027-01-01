@@ -206,8 +206,9 @@ def conflicts_comment(plan: Plan) -> dict[str, Any]:
     )
 
 
-def plan_comment(plan: Plan) -> dict[str, Any]:
-    """The Jira comment (ADF) that shows a plan waiting for a human's approval."""
+def plan_comment(plan: Plan, run_page: str = "") -> dict[str, Any]:
+    """The Jira comment (ADF) that shows a plan waiting for a human's approval, and where
+    to answer it: the run's page on the website (run_page), when there is one."""
     content = [
         _paragraph("🤖 Here's the plan. Nothing is built until it's approved."),
         _paragraph(plan.notes),
@@ -223,7 +224,11 @@ def plan_comment(plan: Plan) -> dict[str, Any]:
             _paragraph("New packages:"),
             _ordered([f"{d.package}: {d.why}" for d in plan.dependencies]),
         ]
-    content.append(_paragraph("Approve it, ask for changes, or reject it from the dashboard."))
+    content.append(
+        _paragraph(f"Approve it, ask for changes, or reject it on the run's page: {run_page}")
+        if run_page
+        else _paragraph("Approve it, ask for changes, or reject it on the run's page.")
+    )
     return _doc(*content)
 
 

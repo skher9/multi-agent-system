@@ -38,6 +38,19 @@ class Feature(IdMixin, TimestampMixin, Base):
     status: Mapped[str] = mapped_column(String(32))
     spec_path: Mapped[str | None] = mapped_column(Text)  # where the spec lives in the context repo
     jira_key: Mapped[str | None] = mapped_column(String(32))  # e.g. KAN-4
+    # Runs of the ticket so far: each fresh run gets its own checkpoint thread
+    # (orchestrator/runner.py), so nothing of an earlier run leaks into it
+    run_attempt: Mapped[int] = mapped_column(default=0, server_default="0")
+    # The claim of the run going on now: only the run holding it may write the status
+    run_token: Mapped[str | None] = mapped_column(String(32))
+    # The newest queued job (Celery task id) for this ticket; an older one is stale
+    last_task_id: Mapped[str | None] = mapped_column(String(64), index=True)
+    # How many times that job has been delivered to a worker (redeliveries are capped)
+    task_deliveries: Mapped[int] = mapped_column(default=0, server_default="0")
+    # Who paid a free run for that job, until it starts (or gets the run back)
+    credit_user_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="SET NULL")
+    )
 
 
 class Task(IdMixin, TimestampMixin, Base):

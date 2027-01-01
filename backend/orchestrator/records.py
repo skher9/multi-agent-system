@@ -5,6 +5,7 @@ features -> run_events (the run's timeline)
 """
 
 import logging
+import secrets
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -29,7 +30,8 @@ from db.models import (
 from llm_router.models import Role, model_for
 
 TITLE_MAX = 200  # features.title is String(200)
-# Story runs are capped at 30 minutes, so a run "running" longer than this has died.
+# A live run heartbeats (runner.Lease) at every box and at most every 30 s while agents
+# work; one quiet this long has died (some steps, like an install, send nothing for minutes).
 STALE_AFTER = timedelta(minutes=30)
 MAX_RULES = 20  # rules agents read per project: the newest, so the prompt stays short
 
@@ -63,27 +65,28 @@ def ensure_project(
 
 
 def ensure_feature(factory: sessionmaker[Session], project_id: int, jira_key: str) -> int:
-    """The feature for a ticket. Re-running a ticket reuses it, so its budget adds up."""
+    """The feature for a ticket. Re-running a ticket reuses it, so its budget adds up.
+    Two requests making it at once get the same one (the insert skips on conflict)."""
     with factory.begin() as session:
-        feature = session.scalar(
-            select(Feature).where(Feature.project_id == project_id, Feature.jira_key == jira_key)
+        session.execute(
+            insert(Feature)
+            .values(project_id=project_id, jira_key=jira_key, title=jira_key, status="new")
+            .on_conflict_do_nothing(constraint="uq_features_project_id_jira_key")
         )
-        if feature is None:
-            feature = Feature(
-                project_id=project_id, jira_key=jira_key, title=jira_key, status="new"
-            )
-            session.add(feature)
-            session.flush()
-        return feature.id
+        return session.scalars(
+            select(Feature.id).where(Feature.project_id == project_id, Feature.jira_key == jira_key)
+        ).one()
 
 
-def claim_feature(factory: sessionmaker[Session], feature_id: int) -> bool:
-    """Mark the feature running, unless another run already is. True if we got it.
+def claim_feature(factory: sessionmaker[Session], feature_id: int) -> str | None:
+    """Mark the feature running, unless another run already is. Returns the claim's
+    token (only its holder may write the status, see update_feature), or None.
 
     One UPDATE, so two runs racing for the same feature can't both win: Postgres makes
     the second wait for the first, then re-checks the WHERE and finds it running.
-    A "running" left behind by a killed worker counts as dead after STALE_AFTER.
+    A "running" whose run stopped sending heartbeats counts as dead after STALE_AFTER.
     """
+    token = secrets.token_hex(16)
     with factory.begin() as session:
         claimed = session.scalar(
             update(Feature)
@@ -91,10 +94,44 @@ def claim_feature(factory: sessionmaker[Session], feature_id: int) -> bool:
                 Feature.id == feature_id,
                 or_(Feature.status != "running", Feature.updated_at < func.now() - STALE_AFTER),
             )
-            .values(status="running")  # updated_at refreshes itself (onupdate)
+            .values(status="running", run_token=token)  # updated_at refreshes itself
             .returning(Feature.id)
         )
-        return claimed is not None
+    return token if claimed is not None else None
+
+
+def heartbeat(factory: sessionmaker[Session], feature_id: int, token: str) -> bool:
+    """Tell the world this run is alive (updated_at = now). False if the run no longer
+    holds the claim: another run took over, or the worker is shutting down."""
+    with factory.begin() as session:
+        alive = session.scalar(
+            update(Feature)
+            .where(
+                Feature.id == feature_id,
+                Feature.run_token == token,
+                Feature.status == "running",
+            )
+            .values(updated_at=func.now())
+            .returning(Feature.id)
+        )
+    return alive is not None
+
+
+def interrupt(factory: sessionmaker[Session], feature_id: int, token: str) -> bool:
+    """Give the claim up at once (the worker is shutting down): the feature is
+    "interrupted", claimable and resumable now, and the run's next heartbeat fails."""
+    with factory.begin() as session:
+        given_up = session.scalar(
+            update(Feature)
+            .where(
+                Feature.id == feature_id,
+                Feature.run_token == token,
+                Feature.status == "running",
+            )
+            .values(status="interrupted", run_token=None)
+            .returning(Feature.id)
+        )
+    return given_up is not None
 
 
 def is_running(session: Session, project_id: int, ticket: str) -> bool:
@@ -113,13 +150,63 @@ def is_running(session: Session, project_id: int, ticket: str) -> bool:
 
 
 def update_feature(
-    factory: sessionmaker[Session], feature_id: int, *, status: str, title: str | None = None
-) -> None:
+    factory: sessionmaker[Session],
+    feature_id: int,
+    *,
+    status: str,
+    title: str | None = None,
+    run_token: str | None = None,
+) -> bool:
+    """Set the feature's status (and title). With run_token, only while that claim is
+    still held: a run that lost its claim can't overwrite the one that took over.
+    True if it was written."""
+    values: dict[str, Any] = {"status": status}
+    if title is not None:
+        values["title"] = title[:TITLE_MAX]
+    condition = [Feature.id == feature_id]
+    if run_token is not None:
+        condition.append(Feature.run_token == run_token)
     with factory.begin() as session:
+        written = session.scalar(
+            update(Feature).where(*condition).values(**values).returning(Feature.id)
+        )
+    return written is not None
+
+
+def feature_state(factory: sessionmaker[Session], feature_id: int) -> tuple[str, int]:
+    """The feature's (status, run_attempt)."""
+    with factory() as session:
         feature = session.get_one(Feature, feature_id)
-        feature.status = status
-        if title is not None:
-            feature.title = title[:TITLE_MAX]
+        return feature.status, feature.run_attempt
+
+
+def next_attempt(factory: sessionmaker[Session], feature_id: int, token: str) -> int | None:
+    """Count one more fresh run of the ticket; its number. None if the claim is lost."""
+    with factory.begin() as session:
+        attempt = session.scalar(
+            update(Feature)
+            .where(Feature.id == feature_id, Feature.run_token == token)
+            .values(run_attempt=Feature.run_attempt + 1)
+            .returning(Feature.run_attempt)
+        )
+    return attempt
+
+
+def start_delivery(factory: sessionmaker[Session], feature_id: int, task_id: str) -> int | None:
+    """A worker got job task_id for this feature: how many times it has been delivered,
+    counting this one. None if a newer job was queued since (this one is stale: drop it).
+    A feature from before jobs were recorded (no last_task_id) takes this job as its own."""
+    with factory.begin() as session:
+        deliveries = session.scalar(
+            update(Feature)
+            .where(
+                Feature.id == feature_id,
+                or_(Feature.last_task_id == task_id, Feature.last_task_id.is_(None)),
+            )
+            .values(last_task_id=task_id, task_deliveries=Feature.task_deliveries + 1)
+            .returning(Feature.task_deliveries)
+        )
+    return deliveries
 
 
 @contextmanager
