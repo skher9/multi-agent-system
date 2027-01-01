@@ -20,8 +20,13 @@ The script refuses to run from anything but an up-to-date, clean `main`, then:
 
 1. rebuilds the sandbox image (only with `--sandbox`);
 2. migrates the production database;
-3. redeploys the API and the worker;
+3. uploads `backend/` to Railway and deploys the API and the worker;
 4. waits for both, then checks `/health`.
+
+**Railway setup:** project `agent-dev-team`, region Southeast Asia (next to the Neon
+database in Singapore), services `api` (public domain), `worker` (start command
+`celery -A workers.celery_app worker --loglevel=info`) and `Redis`. The CLI must be logged
+in and linked from `backend/`: `cd backend && railway login && railway link`.
 
 **Why this order:** new code expects the new database tables. Deploying code before its
 migration breaks the requests that use them until the migration runs.
