@@ -1,38 +1,17 @@
 "use client";
 
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 
 import { Field, FormError, INPUT } from "@/components/ui/field";
 import { Button } from "@/components/button";
 import { api } from "@/lib/api/client";
-import type { components } from "@/lib/api/schema";
+import { type OwnProjectState, useOwnProject } from "@/lib/account/account";
 
-export type OwnProjectState = components["schemas"]["OwnProject"];
 type Kind = "jira" | "github";
 
 const JIRA_TOKENS = "https://id.atlassian.com/manage-profile/security/api-tokens";
 const GITHUB_NEW_TOKEN = "https://github.com/settings/personal-access-tokens/new";
 const GITHUB_TOKENS = "https://github.com/settings/personal-access-tokens";
-
-/** The user's own Jira and GitHub, from the API. null while loading. */
-export function useOwnProject() {
-  const [project, setProject] = useState<OwnProjectState | null>(null);
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    let cancelled = false;
-    async function load() {
-      const { data } = await api.GET("/me/project");
-      if (cancelled) return;
-      if (data) setProject(data);
-      else setFailed(true);
-    }
-    load();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-  return { project, setProject, failed };
-}
 
 /** Connect, check and disconnect the user's own Jira and GitHub. `numbered` shows
  * them as steps 1 and 2 (the setup page); `after` renders below, from the same state. */

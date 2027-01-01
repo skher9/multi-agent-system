@@ -5,6 +5,7 @@ import { AppNav } from "@/components/app-nav";
 import { Connected, Overview } from "@/components/runs-board";
 import { SiteFooter } from "@/components/site";
 import { StartRun } from "@/components/start-run";
+import { AccountProvider } from "@/lib/account/account";
 import { verifySession } from "@/lib/session";
 
 export const metadata: Metadata = { title: "Your runs" };
@@ -23,15 +24,17 @@ export default function RunsPage() {
             <Greeting />
           </Suspense>
         </header>
-        {/* StartRun reads the address (?title= from "Edit and try again") */}
-        <Overview
-          start={
-            <Suspense fallback={<div className="h-96 animate-pulse rounded-3xl bg-raised" />}>
-              <StartRun />
-            </Suspense>
-          }
-        />
-        <Connected />
+        <AccountProvider>
+          {/* StartRun reads the address (?title= from "Edit and try again") */}
+          <Overview
+            start={
+              <Suspense fallback={<div className="h-96 animate-pulse rounded-3xl bg-raised" />}>
+                <StartRun />
+              </Suspense>
+            }
+          />
+          <Connected />
+        </AccountProvider>
       </main>
       <SiteFooter />
     </>

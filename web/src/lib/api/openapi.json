@@ -526,7 +526,7 @@
           "recordings"
         ],
         "summary": "Recording",
-        "description": "One test's video. Answers byte ranges, which browsers need to seek (and Safari\nneeds to play at all).",
+        "description": "One test's video: a redirect to a short-lived link on R2, which answers the byte\nranges browsers need to seek (and Safari needs to play at all). The video never passes\nthrough this server.",
         "operationId": "recording_recordings__token___name__get",
         "parameters": [
           {
@@ -548,36 +548,11 @@
               "pattern": "^\\d{1,3}\\.webm$",
               "title": "Name"
             }
-          },
-          {
-            "name": "Range",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Range"
-            }
           }
         ],
         "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "video/webm": {}
-            }
-          },
-          "206": {
-            "content": {
-              "video/webm": {}
-            },
-            "description": "Partial Content"
+          "302": {
+            "description": "To a short-lived R2 link for the video"
           },
           "422": {
             "description": "Validation Error",

@@ -192,8 +192,9 @@ export interface paths {
         };
         /**
          * Recording
-         * @description One test's video. Answers byte ranges, which browsers need to seek (and Safari
-         *     needs to play at all).
+         * @description One test's video: a redirect to a short-lived link on R2, which answers the byte
+         *     ranges browsers need to seek (and Safari needs to play at all). The video never passes
+         *     through this server.
          */
         get: operations["recording_recordings__token___name__get"];
         put?: never;
@@ -922,9 +923,7 @@ export interface operations {
     recording_recordings__token___name__get: {
         parameters: {
             query?: never;
-            header?: {
-                Range?: string | null;
-            };
+            header?: never;
             path: {
                 token: string;
                 name: string;
@@ -933,23 +932,12 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
-            200: {
+            /** @description To a short-lived R2 link for the video */
+            302: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "video/webm": unknown;
-                };
-            };
-            /** @description Partial Content */
-            206: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "video/webm": unknown;
-                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
