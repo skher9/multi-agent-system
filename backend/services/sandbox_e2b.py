@@ -340,9 +340,11 @@ def _pull_folder(box: Any, host: Path, target: str) -> None:
         tar.extractall(host, filter="data")  # "data" refuses links out, absolute paths, devices
 
 
-def build_template(api_key: str) -> str:
+def build_template(api_key: str, alias: str = TEMPLATE) -> str:
     """Build the E2B image: the same tools as sandbox/Dockerfile, minus the npm proxy
-    (E2B's egress rules do that job). Returns the build's template id."""
+    (E2B's egress rules do that job). Returns the build's template id. The deploy script
+    names each build after its commit, so a rebuild never changes the image under runs
+    already going; the worker's E2B_TEMPLATE says which one to use."""
     from e2b import Template
 
     repo_root = Path(__file__).resolve().parents[2]
@@ -410,7 +412,7 @@ def build_template(api_key: str) -> str:
     limits = SandboxLimits()
     info = Template.build(
         template,
-        alias=TEMPLATE,
+        alias=alias,
         cpu_count=int(limits.cpus),
         memory_mb=int(limits.memory.rstrip("g")) * 1024,
         api_key=api_key,

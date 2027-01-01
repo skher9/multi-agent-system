@@ -61,6 +61,8 @@ class Settings(BaseSettings):
     # hosts without Docker such as Railway). E2B needs its API key.
     sandbox_backend: Literal["docker", "e2b"] = "docker"
     e2b_api_key: SecretStr | None = None
+    # Which sandbox image: set by scripts/deploy-backend.sh --sandbox to that build's name
+    e2b_template: str = "mas-sandbox"
 
     # Jira Cloud: where v1 tickets come from (basic auth: account email + API token)
     jira_base_url: str | None = None  # e.g. https://your-site.atlassian.net

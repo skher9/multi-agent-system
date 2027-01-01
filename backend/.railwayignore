@@ -1,0 +1,10 @@
+# Never uploaded by `railway up` (the Dockerfile build has its own .dockerignore, the same)
+.env
+.env.*
+.venv
+__pycache__
+*.pyc
+.pytest_cache
+.ruff_cache
+tests
+evals

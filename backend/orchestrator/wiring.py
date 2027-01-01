@@ -92,6 +92,7 @@ def open_pipeline(
         sandbox_e2b.configure(
             sandbox_e2b.Config(
                 settings.e2b_api_key.get_secret_value(),
+                template=settings.e2b_template,
                 meter=DbSandboxMeter(factory, settings.daily_sandbox_minutes),
             )
         )
