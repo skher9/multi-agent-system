@@ -2,6 +2,7 @@ import logging
 from collections.abc import Callable
 from typing import Any
 
+import redis
 from celery.exceptions import Reject
 from celery.signals import worker_shutting_down
 from sqlalchemy.orm import Session, sessionmaker
@@ -9,6 +10,8 @@ from sqlalchemy.orm import Session, sessionmaker
 from api.config import get_settings
 from db.models import EventKind
 from db.session import make_session_factory
+from llm_router.reconcile import reconcile
+from orchestrator.checkpoints import postgres_checkpointer
 from orchestrator.credits import refund_job
 from orchestrator.decisions import PlanDecision
 from orchestrator.projects import NotReadyError
@@ -19,6 +22,7 @@ from orchestrator.records import (
     start_delivery,
     update_feature,
 )
+from orchestrator.retention import delete_stale_checkpoints
 from orchestrator.runner import (
     AlreadyRunningError,
     NotMergedError,
@@ -29,6 +33,8 @@ from orchestrator.runner import (
     run_ticket,
 )
 from orchestrator.wiring import open_pipeline
+from services.openrouter import OpenRouterClient
+from workers import heartbeat
 from workers.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
@@ -155,3 +161,47 @@ def learn_from_pr_task(pr_number: int) -> list[str] | str:
             return learn_from_pr(pipeline, pr_number)
         except NotMergedError:
             return "not_merged"
+
+
+def _daily(job: str, work: Callable[[], Any]) -> Any:
+    """A daily job: on failure, logged with its traceback and retried in an hour."""
+    try:
+        return work()
+    except Exception:
+        logger.exception("daily job %s failed", job)
+        heartbeat.job_failed(redis.Redis.from_url(get_settings().redis_url), job)
+        raise
+
+
+@celery_app.task(name="reconcile_spend")
+def reconcile_spend_task() -> str:
+    """Today's OpenRouter bill against our llm_calls (llm_router/reconcile.py)."""
+
+    def work() -> str:
+        settings = get_settings()
+        if settings.openrouter_api_key is None or settings.database_url is None:
+            return "not_configured"
+        client = OpenRouterClient(settings.openrouter_api_key.get_secret_value())
+        try:
+            factory = make_session_factory(settings.database_url.get_secret_value())
+            result = reconcile(client, factory, settings.usd_to_inr)
+        finally:
+            client.close()
+        return "unaccounted" if result.unaccounted else "ok"
+
+    return _daily("reconcile_spend", work)
+
+
+@celery_app.task(name="cleanup")
+def cleanup_task() -> int:
+    """Delete old runs' checkpoints (orchestrator/retention.py)."""
+
+    def work() -> int:
+        settings = get_settings()
+        if settings.database_url is None:
+            return 0
+        url = settings.database_url.get_secret_value()
+        with postgres_checkpointer(url) as saver:
+            return delete_stale_checkpoints(make_session_factory(url), saver)
+
+    return _daily("cleanup", work)

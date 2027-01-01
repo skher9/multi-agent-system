@@ -78,6 +78,9 @@ class Settings(BaseSettings):
     # Unset = users can't connect their own project; the demo still works.
     integrations_key: SecretStr | None = None
 
+    # Log lines: "json" (Railway: one object per line, filterable by run) or "text"
+    log_format: Literal["json", "text"] = "text"
+
     # LLM costs. OpenRouter bills in USD; we log and limit in ₹.
     # Rate from the Services doc (July 2026); update by hand when it drifts.
     usd_to_inr: Decimal = Decimal("96.5")

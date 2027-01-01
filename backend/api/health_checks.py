@@ -6,6 +6,8 @@ translate "keys missing" into NotConfiguredError and call the service's own ping
 
 from functools import lru_cache
 
+import redis
+
 from api.config import Settings
 from api.health import CheckFn, NotConfiguredError
 from db import session as db_session
@@ -14,6 +16,9 @@ from services.github import GitHubClient
 from services.jira import JiraClient
 from services.openrouter import OpenRouterClient
 from services.r2 import R2Credentials, R2Storage
+from workers.heartbeat import HEARTBEAT_KEY
+
+CELERY_QUEUE = "celery"  # Celery's default queue: a Redis list of waiting jobs
 
 
 def check_database(settings: Settings) -> None:
@@ -88,6 +93,24 @@ def check_jira(settings: Settings) -> None:
         client.close()
 
 
+# More runs waiting than this: the worker is stuck or far behind (two run at a time)
+QUEUE_ALERT = 10
+
+
+def check_worker(settings: Settings) -> None:
+    """A worker is alive (its heartbeat, workers/heartbeat.py) and keeping up with the
+    queue. An error here means queued runs aren't starting."""
+    client = redis.Redis.from_url(settings.redis_url, socket_connect_timeout=3, socket_timeout=3)
+    try:
+        if client.get(HEARTBEAT_KEY) is None:
+            raise RuntimeError("no worker heartbeat: queued runs won't start")
+        waiting = client.llen(CELERY_QUEUE)
+    finally:
+        client.close()
+    if isinstance(waiting, int) and waiting > QUEUE_ALERT:
+        raise RuntimeError(f"{waiting} jobs waiting in the queue")
+
+
 CHECKS: dict[str, CheckFn] = {
     "database": check_database,
     "redis": check_redis,
@@ -95,4 +118,5 @@ CHECKS: dict[str, CheckFn] = {
     "github": check_github,
     "openrouter": check_openrouter,
     "jira": check_jira,
+    "worker": check_worker,
 }

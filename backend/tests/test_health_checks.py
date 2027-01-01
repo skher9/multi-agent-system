@@ -9,7 +9,8 @@ from api.health_checks import CHECKS
 EMPTY = Settings(_env_file=None)  # type: ignore[call-arg]
 
 
-@pytest.mark.parametrize("name", [n for n in CHECKS if n != "redis"])
+# Redis and the worker (its heartbeat is in Redis) have no keys: REDIS_URL has a default
+@pytest.mark.parametrize("name", [n for n in CHECKS if n not in {"redis", "worker"}])
 def test_check_reports_not_configured_without_keys(name: str) -> None:
     with pytest.raises(NotConfiguredError):
         CHECKS[name](EMPTY)

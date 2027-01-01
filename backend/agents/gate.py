@@ -58,7 +58,9 @@ GATE_SECRETS = {
         re.IGNORECASE,
     ),
 }
-TEST_FILE = re.compile(
+# Where made-up passwords are normal (test logins, fixtures, examples): GATE_SECRETS skip
+# these. Wider than repo_tools.TEST_FILE, which finds the test files themselves.
+SAMPLE_FILE = re.compile(
     r"(^|/)(tests?|__tests__|e2e|fixtures?|mocks?|__mocks__)/|\.(test|spec|e2e)\.|\.example$"
 )
 
@@ -103,7 +105,7 @@ def scan(added: list[AddedLine]) -> dict[str, list[str]]:
     for line in added:
         if PLACEHOLDERS.search(line.text):
             found["placeholders"].append(f"{line.path}: {line.text.strip()[:160]}")
-        patterns = SECRETS if TEST_FILE.search(line.path) else SECRETS | GATE_SECRETS
+        patterns = SECRETS if SAMPLE_FILE.search(line.path) else SECRETS | GATE_SECRETS
         for kind, pattern in patterns.items():
             if pattern.search(line.text):
                 found["secrets"].append(f"{line.path}: looks like a {kind}")

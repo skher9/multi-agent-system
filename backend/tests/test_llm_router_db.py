@@ -168,3 +168,27 @@ def test_sandbox_meter_books_corrects_and_caps(factory: sessionmaker[Session]) -
     finally:
         with factory.begin() as session:
             session.delete(session.get_one(SandboxUsage, usage_id))
+
+
+def test_cleanup_deletes_only_old_threads(factory: sessionmaker[Session]) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from langgraph.checkpoint.base import empty_checkpoint
+
+    from orchestrator.checkpoints import postgres_checkpointer
+    from orchestrator.retention import delete_stale_checkpoints
+
+    assert test_db_url is not None
+    old, fresh = f"old-{uuid.uuid4().hex}", f"fresh-{uuid.uuid4().hex}"
+    with postgres_checkpointer(test_db_url.get_secret_value()) as saver:
+        for thread, age in ((old, timedelta(days=40)), (fresh, timedelta(days=1))):
+            checkpoint = empty_checkpoint()
+            checkpoint["ts"] = (datetime.now(UTC) - age).isoformat()
+            config = {"configurable": {"thread_id": thread, "checkpoint_ns": ""}}
+            saver.put(config, checkpoint, {}, {})  # type: ignore[arg-type]
+        try:
+            assert delete_stale_checkpoints(factory, saver) >= 1
+            assert saver.get_tuple({"configurable": {"thread_id": old}}) is None
+            assert saver.get_tuple({"configurable": {"thread_id": fresh}}) is not None
+        finally:
+            saver.delete_thread(fresh)

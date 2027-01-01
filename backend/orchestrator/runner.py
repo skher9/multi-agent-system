@@ -54,6 +54,7 @@ from orchestrator.records import (
     update_feature,
 )
 from orchestrator.routing import planner_tier, reviewer_tier
+from services import logs
 from services.figma import FigmaClient, FigmaError
 from services.github import GitHubClient
 from services.jira import TICKET_KEY, JiraClient
@@ -632,6 +633,7 @@ def run_ticket(
     if (approve_plan or plan_decision) and pipeline.checkpointer is None:
         raise ValueError("pausing for plan approval needs a checkpointer")
     feature_id = ensure_feature(pipeline.factory, pipeline.project_id, ticket_key)
+    logs.set_fields(ticket=ticket_key, feature_id=feature_id)
     before, attempt = feature_state(pipeline.factory, feature_id)
     token = claim_feature(pipeline.factory, feature_id)
     if token is None:
@@ -670,6 +672,8 @@ def run_ticket(
         event(EventKind.RUN_ENDED, {"outcome": "budget_used", "message": message})
         return cast(RunState, {"outcome": "budget_used"})
     except BaseException as exc:
+        # The traceback goes to the logs; the timeline keeps only the error's type
+        logger.exception("%s: run failed", ticket_key)
         set_status("failed")
         event(EventKind.RUN_FAILED, {"error": type(exc).__name__})
         raise

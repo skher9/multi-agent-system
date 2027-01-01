@@ -29,6 +29,7 @@ from db.models import (
 )
 from llm_router.models import Role, model_for
 from orchestrator.credits import email_key
+from services import logs
 
 TITLE_MAX = 200  # features.title is String(200)
 # A live run heartbeats (runner.Lease) at every box and at most every 30 s while agents
@@ -234,7 +235,8 @@ def agent_run(factory: sessionmaker[Session], feature_id: int, role: str) -> Ite
         session.flush()
         task_id, run_id = task.id, run.id
     try:
-        yield run_id
+        with logs.fields(agent_run_id=run_id, role=role):
+            yield run_id
     except BaseException:
         _finish(factory, task_id, run_id, "failed")
         raise
