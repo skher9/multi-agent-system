@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from api.auth import CurrentUser, current_user, is_owner
 from api.config import get_settings
 from api.db import SessionFactory
+from api.ratelimit import rate_limit
 from db.models import IntegrationKind
 from orchestrator.credits import runs_left
 from orchestrator.projects import connect, disconnect, ensure_user, integrations, own_project
@@ -28,6 +29,8 @@ from services.secret_box import SecretBox
 from services.workspace import GITHUB_REPO
 
 router = APIRouter(prefix="/me", tags=["me"], dependencies=[Depends(current_user)])
+# Connecting checks the token with Jira or GitHub each time: per user, not unlimited
+CONNECT_LIMIT = rate_limit("connect", 20, 60 * 60)
 
 # Jira Cloud sites only: the token is sent to this address, so it can't be just any host
 JIRA_HOST = re.compile(r"[a-z0-9][a-z0-9-]{0,62}\.atlassian\.net")
@@ -98,7 +101,7 @@ def get_own_project(user: CurrentUser, factory: SessionFactory) -> OwnProject:
     return _own(factory, ensure_user(factory, user.id, user.email))
 
 
-@router.put("/jira")
+@router.put("/jira", dependencies=[CONNECT_LIMIT])
 def connect_jira(body: JiraConnect, user: CurrentUser, factory: SessionFactory) -> OwnProject:
     box = _box()
     token = body.api_token.get_secret_value()
@@ -129,7 +132,7 @@ def connect_jira(body: JiraConnect, user: CurrentUser, factory: SessionFactory) 
     return _own(factory, user_id)
 
 
-@router.put("/github")
+@router.put("/github", dependencies=[CONNECT_LIMIT])
 def connect_github(body: GitHubConnect, user: CurrentUser, factory: SessionFactory) -> OwnProject:
     box = _box()
     token = body.token.get_secret_value()
@@ -167,7 +170,7 @@ def connect_github(body: GitHubConnect, user: CurrentUser, factory: SessionFacto
     return _own(factory, user_id)
 
 
-@router.delete("/{kind}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/{kind}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[CONNECT_LIMIT])
 def disconnect_integration(
     kind: IntegrationKind, user: CurrentUser, factory: SessionFactory
 ) -> Response:

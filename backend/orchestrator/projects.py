@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from api.config import Settings
 from db.models import DemoRun, Feature, Integration, IntegrationKind, Project, ProjectKind, User
+from orchestrator.credits import email_key
 from services.secret_box import SecretBox
 from services.workspace import github_remote
 
@@ -58,7 +59,7 @@ def _ensure_user(factory: sessionmaker[Session], auth_user_id: str, email: str) 
             return user.id
         user = session.scalar(select(User).where(User.email == email))
         if user is None:
-            user = User(email=email, auth_user_id=auth_user_id)
+            user = User(email=email, auth_user_id=auth_user_id, email_key=email_key(email))
             session.add(user)
             session.flush()
             return user.id

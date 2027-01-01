@@ -4,6 +4,8 @@ import os
 import subprocess
 from pathlib import Path
 
+import pytest
+
 BACKEND = Path(__file__).resolve().parent.parent
 
 
@@ -24,3 +26,28 @@ def test_every_migration_runs_with_a_lock_timeout() -> None:
     sql = done.stdout
     assert sql.index("BEGIN;") < sql.index("SET LOCAL lock_timeout = '5s';")
     assert sql.index("SET LOCAL lock_timeout") < sql.index("CREATE TABLE")
+
+
+@pytest.mark.parametrize(
+    ("email", "key"),
+    [
+        ("A.B+tag@Gmail.com", "ab@gmail.com"),
+        ("ab@googlemail.com", "ab@gmail.com"),
+        ("first.last+x@example.com", "first.last@example.com"),
+        (" Someone@Example.COM ", "someone@example.com"),
+        ("no-at-sign", "no-at-sign"),
+        ("+only@x.com", "@x.com"),
+    ],
+)
+def test_email_key_is_the_inbox_and_the_migrations_copy_agrees(email: str, key: str) -> None:
+    """users.email_key was backfilled by a frozen copy of email_key: they must not drift."""
+    import importlib.util
+
+    from orchestrator.credits import email_key
+
+    path = next((BACKEND / "alembic" / "versions").glob("*_reliability_and_cost.py"))
+    spec = importlib.util.spec_from_file_location("reliability_and_cost", path)
+    assert spec is not None and spec.loader is not None
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    assert email_key(email) == migration.email_key(email) == key

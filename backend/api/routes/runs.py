@@ -14,14 +14,16 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from pydantic import AfterValidator, BaseModel, StringConstraints
-from sqlalchemy import func, select
+from sqlalchemy import and_, exists, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from api.auth import CurrentUser, User, current_user, is_owner
 from api.config import Settings, get_settings
 from api.db import SessionFactory, session_factory
+from api.ratelimit import rate_limit
 from api.routes.jobs import JobStarted
-from db.models import AgentRun, EventKind, Feature, LlmCall, Project, RunEvent, Task
+from db.models import AgentRun, DemoRun, EventKind, Feature, LlmCall, Project, RunEvent, Task
+from db.models import User as UserRow
 from orchestrator.credits import NoRunsLeftError, queue_job, refund_job, runs_left
 from orchestrator.decisions import PlanDecision
 from orchestrator.projects import (
@@ -48,6 +50,9 @@ router = APIRouter(prefix="/runs", tags=["runs"], dependencies=[Depends(current_
 TicketKey = Annotated[str, StringConstraints(pattern=f"^{TICKET_KEY.pattern}$")]
 # Which project: left out = the demo
 ProjectId = Annotated[int | None, Query(ge=1)]
+# Starting runs (both routes count together) and answering plans, per user
+RUN_LIMIT = rate_limit("runs", 10, 60 * 60)
+DECISION_LIMIT = rate_limit("plan-decision", 30, 60 * 60)
 
 
 def _a_figma_link(value: str) -> str:
@@ -70,7 +75,7 @@ class RunRequest(BaseModel):
     project_id: int | None = None  # the user's own project; None = the demo
 
 
-@router.post("", status_code=status.HTTP_202_ACCEPTED)
+@router.post("", status_code=status.HTTP_202_ACCEPTED, dependencies=[RUN_LIMIT])
 def start_run(body: RunRequest, user: CurrentUser) -> JobStarted:
     """Queue a run of an existing ticket. 202 = accepted, not finished. Each run uses one
     of the account's free runs (403 when none are left), and a ticket already running
@@ -130,7 +135,7 @@ class TicketStarted(JobStarted):
 VISITOR_LABEL = "visitor-request"
 
 
-@router.post("/new", status_code=status.HTTP_202_ACCEPTED)
+@router.post("/new", status_code=status.HTTP_202_ACCEPTED, dependencies=[RUN_LIMIT])
 def new_ticket_run(body: NewTicketRequest, user: CurrentUser) -> TicketStarted:
     """Write a new ticket on the demo project and run it. The ticket, its run and its pull
     request are this account's alone. Uses one free run (403 when none are left)."""
@@ -138,8 +143,10 @@ def new_ticket_run(body: NewTicketRequest, user: CurrentUser) -> TicketStarted:
     factory = session_factory()
     user_id = ensure_user(factory, user.id, user.email)
     # Checked before the ticket is written, so a "no runs left" leaves no ticket behind
-    if not is_owner(user) and runs_left(factory, user_id, settings.free_runs) <= 0:
-        raise _no_runs_left(settings.free_runs)
+    if not is_owner(user):
+        check_visitor_budget(factory, settings)
+        if runs_left(factory, user_id, settings.free_runs) <= 0:
+            raise _no_runs_left(settings.free_runs)
     with factory() as session:
         project_id = demo_project(factory, session, settings)
     jira = demo_jira(settings)
@@ -175,10 +182,13 @@ def queue(
 
     The job id is made here and recorded on the ticket first: a job the ticket no longer
     names (a double click queued another) is dropped by the worker (workers/tasks.py)."""
-    free_runs = get_settings().free_runs
+    settings = get_settings()
+    free_runs = settings.free_runs
+    limit = free_runs if charge and not is_owner(user) else None
+    if limit is not None:
+        check_visitor_budget(factory, settings)
     job_id = str(uuid.uuid4())
     feature_id = ensure_feature(factory, project_id, ticket)
-    limit = free_runs if charge and not is_owner(user) else None
     try:
         queue_job(factory, feature_id, job_id, user_id=user_id, free_runs=limit)
     except NoRunsLeftError:
@@ -189,6 +199,16 @@ def queue(
         refund_job(factory, job_id)
         raise
     return job_id
+
+
+def check_visitor_budget(factory: sessionmaker[Session], settings: Settings) -> None:
+    """429 once visitors' runs have spent their share of the day's model budget, so
+    visitors can't use up the owner's runs too."""
+    if visitor_spend_today(factory, settings) >= settings.visitor_daily_budget_inr:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            "Today's runs for visitors are used up. Watch a replay, or come back tomorrow",
+        )
 
 
 def _no_runs_left(free_runs: int) -> HTTPException:
@@ -265,6 +285,32 @@ def _check_own_run(user: User, project_id: int, ticket: str) -> None:
                 status.HTTP_429_TOO_MANY_REQUESTS,
                 "you've reached today's run limit for your project; try again tomorrow",
             )
+
+
+def visitor_spend_today(factory: sessionmaker[Session], settings: Settings) -> Decimal:
+    """Model spend in the last 24 hours on every run not the owner's: runs on other users'
+    projects, and demo tickets a visitor wrote."""
+    owner = select(UserRow.id).where(
+        func.lower(UserRow.email) == (settings.agent_owner_email or "").lower()
+    )
+    a_visitors_ticket = exists().where(
+        DemoRun.ticket == Feature.jira_key, DemoRun.user_id.not_in(owner)
+    )
+    with factory() as session:
+        return Decimal(
+            session.scalar(
+                select(func.coalesce(func.sum(LlmCall.cost_inr), 0))
+                .join(AgentRun, LlmCall.agent_run_id == AgentRun.id)
+                .join(Task, AgentRun.task_id == Task.id)
+                .join(Feature, Task.feature_id == Feature.id)
+                .join(Project, Feature.project_id == Project.id)
+                .where(
+                    LlmCall.created_at >= func.now() - timedelta(hours=24),
+                    ~and_(Project.user_id.in_(owner), ~a_visitors_ticket),
+                )
+            )
+            or 0
+        )
 
 
 def _spent_today(session: Session, user_id: int) -> Decimal:
@@ -491,7 +537,9 @@ def run_events(
         )
 
 
-@router.post("/{ticket}/plan-decision", status_code=status.HTTP_202_ACCEPTED)
+@router.post(
+    "/{ticket}/plan-decision", status_code=status.HTTP_202_ACCEPTED, dependencies=[DECISION_LIMIT]
+)
 def decide_plan(
     ticket: Annotated[str, Path(pattern=f"^{TICKET_KEY.pattern}$")],
     body: PlanDecision,

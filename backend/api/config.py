@@ -88,6 +88,9 @@ class Settings(BaseSettings):
     # Runs on one user's own projects, last 24 hours, so one user can't use up the
     # daily budget the demo needs.
     user_daily_budget_inr: Decimal = Decimal("100")
+    # Every account but the owner's, together, last 24 hours: the rest of daily_budget_inr
+    # stays for the owner's own runs and demos, however busy the site gets
+    visitor_daily_budget_inr: Decimal = Decimal("150")
     # Cloud sandbox minutes (E2B) for all runs together, last 24 hours. E2B bills each
     # second a sandbox is alive (~₹0.6 an hour at 2 vCPU) and offers no spend limit.
     daily_sandbox_minutes: Decimal = Decimal("300")

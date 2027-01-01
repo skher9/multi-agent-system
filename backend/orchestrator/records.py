@@ -28,6 +28,7 @@ from db.models import (
     User,
 )
 from llm_router.models import Role, model_for
+from orchestrator.credits import email_key
 
 TITLE_MAX = 200  # features.title is String(200)
 # A live run heartbeats (runner.Lease) at every box and at most every 30 s while agents
@@ -45,7 +46,7 @@ def ensure_project(
     with factory.begin() as session:
         user = session.scalar(select(User).where(User.email == owner_email))
         if user is None:
-            user = User(email=owner_email)
+            user = User(email=owner_email, email_key=email_key(owner_email))
             session.add(user)
             session.flush()  # sends the insert so user.id exists
         project = session.scalar(

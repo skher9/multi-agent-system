@@ -4,6 +4,7 @@ import uuid
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any
 
@@ -260,3 +261,106 @@ def test_no_runs_left_writes_no_ticket(
     body = {"title": "Add a contact page", "details": "A form with name and email that thanks you"}
     refused = client.post("/runs/new", json=body)
     assert refused.status_code == 403 and FakeJira.made == [] and queue == []
+
+
+def test_one_inbox_shares_its_free_runs_across_aliases(
+    queue: list[str],
+    factory: sessionmaker[Session],  # noqa: F811
+) -> None:
+    """a.b+1@gmail.com and ab@gmail.com reach one inbox: together they get the free runs."""
+    import uuid
+
+    from db.models import User as UserRow
+
+    name = f"p{uuid.uuid4().hex[:10]}"
+    aliases = [
+        User(id=f"auth-{uuid.uuid4().hex}", email=email, name="A")
+        for email in (f"{name[:3]}.{name[3:]}+1@gmail.com", f"{name}@googlemail.com")
+    ]
+    try:
+        act_as(aliases[0])
+        own(factory, aliases[0], "KAN-4", "KAN-5")
+        assert client.post("/runs", json={"ticket": "KAN-4"}).status_code == 202
+        act_as(aliases[1])
+        own(factory, aliases[1], "KAN-6", "KAN-7")
+        assert client.get("/me/credits").json() == {"left": 1, "total": 2}
+        assert client.post("/runs", json={"ticket": "KAN-6"}).status_code == 202
+        assert client.post("/runs", json={"ticket": "KAN-7"}).status_code == 403
+    finally:
+        with factory.begin() as session:
+            for alias in aliases:
+                row = session.scalar(select(UserRow).where(UserRow.email == alias.email))
+                if row is not None:
+                    session.delete(row)
+
+
+def test_visitors_stop_at_their_share_of_the_daily_budget(
+    users: list[User],  # noqa: F811
+    queue: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    factory: sessionmaker[Session],  # noqa: F811
+) -> None:
+    import api.routes.runs as runs
+
+    own(factory, users[0], "KAN-4")
+    monkeypatch.setattr(runs, "visitor_spend_today", lambda factory, settings: Decimal("150"))
+    refused = client.post("/runs", json={"ticket": "KAN-4"})
+    assert refused.status_code == 429 and "used up" in refused.json()["detail"]
+    assert client.get("/me/credits").json() == {"left": 2, "total": 2}  # nothing taken
+
+    owner = User(id=users[0].id, email="owner@example.com", name="Owner", email_verified=True)
+    act_as(owner)  # the owner's runs use the rest of the daily budget
+    assert client.post("/runs", json={"ticket": "KAN-4"}).status_code == 202
+
+
+def test_visitor_spend_counts_other_users_and_visitor_tickets_only(
+    factory: sessionmaker[Session],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Spend on a visitor's project counts; spend on the owner's own project doesn't."""
+    import uuid
+
+    from api.routes.runs import visitor_spend_today
+    from db.models import AgentRun, Feature, LlmCall, Project, ProjectKind, Task
+    from db.models import User as UserRow
+
+    settings = get_settings()
+    owner_email = f"owner-{uuid.uuid4().hex}@example.com"
+    monkeypatch.setattr(settings, "agent_owner_email", owner_email)
+    before = visitor_spend_today(factory, settings)
+    emails = [owner_email, f"visitor-{uuid.uuid4().hex}@example.com"]
+    try:
+        with factory.begin() as session:
+            for email, cost in zip(emails, ("7", "3"), strict=True):
+                user = UserRow(email=email)
+                session.add(user)
+                session.flush()
+                project = Project(user_id=user.id, name="p", kind=ProjectKind.NEW, status="t")
+                session.add(project)
+                session.flush()
+                feature = Feature(project_id=project.id, title="t", status="t", jira_key="ZZ-1")
+                session.add(feature)
+                session.flush()
+                task = Task(feature_id=feature.id, role="developer", status="t")
+                session.add(task)
+                session.flush()
+                run = AgentRun(task_id=task.id, role="developer", model="m", status="t")
+                session.add(run)
+                session.flush()
+                session.add(
+                    LlmCall(
+                        agent_run_id=run.id,
+                        model="m",
+                        input_tokens=1,
+                        output_tokens=1,
+                        cost_inr=Decimal(cost),
+                        latency_ms=1,
+                    )
+                )
+        assert visitor_spend_today(factory, settings) == before + 3
+    finally:
+        with factory.begin() as session:
+            for email in emails:
+                row = session.scalar(select(UserRow).where(UserRow.email == email))
+                if row is not None:
+                    session.delete(row)

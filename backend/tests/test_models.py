@@ -25,9 +25,14 @@ def reaches_users(table_name: str, seen: frozenset[str] = frozenset()) -> bool:
     return False
 
 
+# The service's own accounting, holding no one's data: a sandbox's seconds, for the daily
+# sandbox cap (the sandbox layer doesn't know whose run it serves)
+SERVICE_TABLES = {"sandbox_usage"}
+
+
 def test_every_table_reaches_a_user() -> None:
     """The multi-user rule: every row belongs to exactly one user, via a chain of parents."""
-    for name in Base.metadata.tables:
+    for name in Base.metadata.tables.keys() - SERVICE_TABLES:
         assert reaches_users(name), f"{name} has no required path to users"
 
 
@@ -55,6 +60,7 @@ def test_all_v1_tables_exist() -> None:
         "repo_rules",
         "integrations",
         "demo_runs",
+        "sandbox_usage",
     }
 
 
