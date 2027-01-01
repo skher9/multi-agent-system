@@ -150,6 +150,82 @@ def test_adf_unknown_blocks_keep_their_text() -> None:
     assert adf_to_text(doc) == "inside a panel"
 
 
+def doc(*blocks: dict[str, Any]) -> dict[str, Any]:
+    return {"type": "doc", "content": list(blocks)}
+
+
+def task(text: str, state: str = "TODO") -> dict[str, Any]:
+    return {"type": "taskItem", "attrs": {"state": state}, "content": [text_node(text)]}
+
+
+def text_node(text: str) -> dict[str, Any]:
+    return {"type": "text", "text": text}
+
+
+def test_adf_task_items_stay_separate() -> None:
+    """Acceptance criteria written as Jira action items are one criterion each [F-39]."""
+    tasks = {"type": "taskList", "content": [task("User can log in"), task("Logs out", "DONE")]}
+    decisions = {
+        "type": "decisionList",
+        "content": [{"type": "decisionItem", "attrs": {"state": "DECIDED"}, "content": [
+            text_node("Use email")
+        ]}],
+    }  # fmt: skip
+    assert adf_to_text(doc(tasks, decisions)) == (
+        "- [ ] User can log in\n- [x] Logs out\n- [x] Use email"
+    )
+
+
+def test_adf_table_rows() -> None:
+    def row(*cells: str) -> dict[str, Any]:
+        return {"type": "tableRow", "content": [
+            {"type": "tableCell", "content": [p(c)]} for c in cells
+        ]}  # fmt: skip
+
+    table = {"type": "table", "content": [row("Field", "Rule"), row("email", "required")]}
+    assert adf_to_text(doc(table)) == "| Field | Rule |\n| email | required |"
+
+
+def test_adf_media_status_date_emoji_and_expand() -> None:
+    media = {"type": "mediaSingle", "content": [{"type": "media", "attrs": {"alt": "mock.png"}}]}
+    inline = p("")
+    inline["content"] = [
+        {"type": "status", "attrs": {"text": "IN PROGRESS"}},
+        text_node(" by "),
+        {"type": "date", "attrs": {"timestamp": "1767225600000"}},
+        text_node(" "),
+        {"type": "emoji", "attrs": {"shortName": ":tada:", "text": "🎉"}},
+    ]
+    expand = {"type": "expand", "attrs": {"title": "Details"}, "content": [p("hidden text")]}
+    assert adf_to_text(doc(media, inline, expand)) == (
+        "[image: mock.png]\n[IN PROGRESS] by 2026-01-01 🎉\nDetails\nhidden text"
+    )
+
+
+def test_adf_ordered_list_keeps_its_start_number() -> None:
+    listing = {
+        "type": "orderedList",
+        "attrs": {"order": 3},
+        "content": [{"type": "listItem", "content": [p("Third")]}],
+    }
+    assert adf_to_text(doc(listing)) == "3. Third"
+
+
+@pytest.mark.parametrize(
+    "node",
+    [
+        {"type": "heading", "attrs": None, "content": [{"type": "text", "text": "Title"}]},
+        {"type": "paragraph", "content": None},
+        {"type": "paragraph", "content": ["not a node", {"type": "text", "text": "ok"}]},
+        {"type": "orderedList", "attrs": {"order": "x"}, "content": [{"type": "listItem"}]},
+        {"type": "text", "text": "x", "marks": [{"type": "link", "attrs": None}]},
+        {"type": "date", "attrs": {"timestamp": "soon"}},
+    ],
+)
+def test_adf_null_or_odd_attrs_never_crash(node: dict[str, Any]) -> None:
+    assert isinstance(adf_to_text(doc(node)), str)
+
+
 def test_create_subtask_posts_parent_type_and_labels() -> None:
     sent: list[dict[str, Any]] = []
 
