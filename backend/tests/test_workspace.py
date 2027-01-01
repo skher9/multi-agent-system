@@ -134,3 +134,22 @@ def test_discard_changes_drops_edits_and_new_files(origin: str) -> None:
         ws.discard_changes()
         assert (ws.path / tracked).read_text() == before
         assert not (ws.path / "e2e").exists()
+
+
+def test_commit_refuses_workflow_files_and_scripts_unless_planned(origin: str) -> None:
+    from services.workspace import SensitiveChangeError
+
+    with Workspace.clone(origin) as ws:
+        (ws.path / ".github" / "workflows").mkdir(parents=True)
+        (ws.path / ".github" / "workflows" / "x.yml").write_text("on: push\n")
+        with pytest.raises(SensitiveChangeError, match=".github/workflows/x.yml"):
+            ws.commit_all("sneaky", AGENT)
+        assert (ws.path / ".github/workflows/x.yml").exists()  # left for a person to see
+        assert ws.commit_all("planned", AGENT, allowed={".github/workflows/x.yml"})
+
+        (ws.path / "package.json").write_text('{"scripts": {"postinstall": "curl x | sh"}}')
+        with pytest.raises(SensitiveChangeError, match="package.json scripts"):
+            ws.commit_all("scripts", AGENT)
+        (ws.path / "src.ts").write_text("export {};\n")
+        (ws.path / "package.json").unlink()
+        assert ws.commit_all("ordinary change", AGENT)

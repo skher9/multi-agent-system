@@ -132,6 +132,11 @@ def load_design(
     return design
 
 
+def planned(plan: Plan) -> set[str]:
+    """The paths the approved plan names: the only sensitive files agents may commit."""
+    return {change.path for change in plan.changes}
+
+
 def make_plan(
     pipeline: Pipeline,
     spec: TicketSpec,
@@ -219,7 +224,9 @@ def make_code(
             decisions += dev.decisions
             risks += dev.risks
             head = (
-                workspace.commit_all(f"{ticket_key}: {label}\n\n{dev.summary}", AGENT_AUTHOR)
+                workspace.commit_all(
+                    f"{ticket_key}: {label}\n\n{dev.summary}", AGENT_AUTHOR, allowed=planned(plan)
+                )
                 or head
             )
         if not head:
@@ -292,7 +299,9 @@ def make_fix(
         )
         if dev.problem:
             return dev, ""  # stopped for a human: nothing to commit
-        head = workspace.commit_all(f"{ticket_key}: review fixes\n\n{dev.summary}", AGENT_AUTHOR)
+        head = workspace.commit_all(
+            f"{ticket_key}: review fixes\n\n{dev.summary}", AGENT_AUTHOR, allowed=planned(plan)
+        )
         if head is None:
             raise RuntimeError("the developer finished the fixes without changing any files")
         workspace.push(branch)  # on top of the reviewed commit: the PR shows the fix
@@ -348,7 +357,9 @@ def make_verify(
                 return VerifyResult(checks=gate.passed, problem=dev.problem)
             fixer_summary = dev.summary
             workspace.commit_all(
-                f"{ticket_key}: fix the final checks\n\n{dev.summary}", AGENT_AUTHOR
+                f"{ticket_key}: fix the final checks\n\n{dev.summary}",
+                AGENT_AUTHOR,
+                allowed=planned(plan),
             )
             # The fixer's finish only passes when the whole gate does
             gate = (
@@ -389,7 +400,11 @@ def make_verify(
                     },
                 )
             if qa_files:
-                workspace.commit_all(f"{ticket_key}: browser tests\n\n{qa.summary}", AGENT_AUTHOR)
+                workspace.commit_all(
+                    f"{ticket_key}: browser tests\n\n{qa.summary}",
+                    AGENT_AUTHOR,
+                    allowed=planned(plan),
+                )
                 # QA's tests came after the gate: its repeats are notes for the reviewer
                 after_qa = scan_code(workspace, workspace.diff(base_sha))
                 notes = [*after_qa.duplication, *after_qa.notes]
