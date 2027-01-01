@@ -47,7 +47,6 @@ Never in the repository. Local: `backend/.env` and `web/.env.local` (names in
 (website). Note that `backend/.env`'s `DATABASE_URL` is the production database: tests and
 `orchestrator.try_run` use `DATABASE_URL_TEST` unless told otherwise.
 
-
 ## Database backups
 
 `.github/workflows/backup.yml` dumps the production database every Sunday night (and on
@@ -55,6 +54,7 @@ demand: Actions → backup → Run workflow), encrypts it with [age](https://age
 and uploads it to R2 under `db-backups/`. The newest 8 are kept.
 
 One-time setup (owner):
+
 1. `age-keygen -o backup-key.txt` on your own machine. Keep `backup-key.txt` offline (it
    is the only way to open a backup); the `# public key: age1...` line is the recipient.
 2. Repo secrets: `BACKUP_DATABASE_URL` (Neon → production branch → direct, unpooled
@@ -63,6 +63,7 @@ One-time setup (owner):
 3. Run the workflow once by hand and check a file appears in R2.
 
 Restore (into a scratch Neon branch first, never straight over production):
+
 ```sh
 aws s3 cp s3://$R2_BUCKET/db-backups/<name>.dump.age . --endpoint-url https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com
 age --decrypt -i backup-key.txt <name>.dump.age > backup.dump

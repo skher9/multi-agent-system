@@ -31,3 +31,11 @@ def never_production(monkeypatch: pytest.MonkeyPatch) -> None:
     test branch instead: backend/.env's DATABASE_URL is production."""
     settings = get_settings()
     monkeypatch.setattr(settings, "database_url", settings.database_url_test)
+
+
+@pytest.fixture(autouse=True)
+def _fresh_health_cache(monkeypatch: pytest.MonkeyPatch) -> None:
+    """/health caches its checks for 30 s: each test starts without a cached report."""
+    from api import health
+
+    monkeypatch.setattr(health, "_cached", None)
