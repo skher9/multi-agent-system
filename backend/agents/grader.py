@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from agents import repo_paths
 from agents.loop import EventSink, ignore_events, run_agent
-from agents.project_context import file_blocks, project_context
+from agents.project_context import file_blocks, given_in_full, project_context
 from agents.quality import QualityFindings
 from agents.repo_tools import READ_ONLY_TOOLS, TOOL_ARGS, RepoTools, definitions
 from agents.reviewer import changed_paths
@@ -116,7 +116,7 @@ def grade_changes(
     repo = RepoTools(workspace, typecheck_after_edit=False, context_given=True)
     diff = workspace.diff(base_sha)
     changed = changed_paths(diff)
-    repo.mark_given(changed)
+    repo.mark_given(given_in_full(workspace.path, changed))
 
     def handle(name: str, arguments: str) -> str:
         if name in READ_ONLY_TOOLS:
@@ -137,6 +137,7 @@ def grade_changes(
         max_tool_calls=MAX_TOOL_CALLS,
         max_tokens=MAX_OUTPUT_TOKENS,
         on_event=on_event,
+        forget_reads=repo.forget_reads,
     )
 
 

@@ -189,7 +189,8 @@ class RepoTools:
         self._typecheck_after_edit = typecheck_after_edit
         self._browser_tests = browser_tests
         self._context_files = set(context_files(self._root)) if context_given else set()
-        self._reads: dict[str, tuple[int, str]] = {}  # path -> (call number, content hash)
+        # path -> (call number, content hash, lines 1..n already shown); call 0 = given
+        self._reads: dict[str, tuple[int, str, int]] = {}
         self._calls = 0
         self._library_reads = 0
         self._skills_loaded: set[str] = set()
@@ -223,6 +224,11 @@ class RepoTools:
             result = self._handlers[name](args)
         except ToolError as exc:
             result = f"ERROR: {exc}"
+        # An odd call (a NUL in a path, editing a binary file, creating a file under a
+        # file, a truncated test report) is the model's to fix, never a crashed run.
+        # UnicodeDecodeError and JSONDecodeError are ValueErrors.
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            result = f"ERROR: {name} failed: {type(exc).__name__}: {exc}"
         return redact(result)  # a key in a file or a command's output never reaches a prompt
 
     # --- Paths -------------------------------------------------------------
@@ -255,12 +261,25 @@ class RepoTools:
         return found
 
     def mark_given(self, paths: list[str]) -> None:
-        """Files handed to the agent in its task (e.g. <plan_files>, <changed_files>):
-        reading them again while unchanged is answered with "given above"."""
+        """Files handed to the agent in full in its task (e.g. <plan_files>,
+        <changed_files>): reading them again while unchanged is answered with "given
+        above". Only pass files that really were included in full."""
         for rel in paths:
-            path = self._root / rel
-            if path.is_file():
-                self._reads[rel] = (0, hashlib.sha256(path.read_bytes()).hexdigest())
+            try:
+                data = repo_paths.read_bytes(self._root, rel)
+            except (repo_paths.OutsideRepo, OSError):
+                continue
+            lines = len(data.decode("utf-8", "replace").splitlines())
+            self._reads[rel] = (0, hashlib.sha256(data).hexdigest(), lines)
+
+    def forget_reads(self, paths: list[str]) -> None:
+        """The conversation no longer holds these files (old tool results were cleared):
+        reading them again must work."""
+        for asked in paths:
+            try:
+                self._reads.pop(self._rel(repo_paths.confine(self._root, asked)), None)
+            except repo_paths.OutsideRepo:
+                continue
 
     def _sandbox_only(self, path: Path) -> bool:
         """True for paths that exist only in the E2B sandbox (node_modules, .next): there,
@@ -329,18 +348,6 @@ class RepoTools:
             return f"{rel} is in <project_context> above, as it is now: use that."
         self._count_library(path)
         self._needs_packages(path)
-        if path.is_file():
-            digest = hashlib.sha256(path.read_bytes()).hexdigest()
-            seen = self._reads.get(rel)
-            if seen and seen[1] == digest:
-                if seen[0] == 0:
-                    return f"{rel} was given to you in full above, unchanged since: use that."
-                return (
-                    f"{rel} is unchanged since you read it in full at tool call {seen[0]}: "
-                    "it is still above in this conversation, use that copy."
-                )
-            if args.start_line == 1 and args.end_line is None:
-                self._reads[rel] = (self._calls, digest)
         if self._sandbox_only(path):
             end = args.end_line or args.start_line + MAX_READ_LINES - 1
             end = min(end, args.start_line + MAX_READ_LINES - 1)
@@ -352,15 +359,36 @@ class RepoTools:
             )
         if not path.is_file():
             raise ToolError(f"{args.path!r} is not a file")
+        data = path.read_bytes()
         try:
-            lines = path.read_text().splitlines()
+            lines = data.decode().splitlines()
         except UnicodeDecodeError as exc:
             raise ToolError(f"{args.path!r} is not a text file") from exc
         end = min(args.end_line or args.start_line + MAX_READ_LINES - 1, len(lines))
         end = min(end, args.start_line + MAX_READ_LINES - 1)
+        if refusal := self._already_shown(rel, hashlib.sha256(data).hexdigest(), args, end):
+            return refusal
         shown = [f"{n:>5}  {lines[n - 1]}" for n in range(args.start_line, end + 1)]
         footer = f"\n(lines {args.start_line}-{end} of {len(lines)})" if end < len(lines) else ""
         return ("\n".join(shown) or "(empty file)") + footer
+
+    def _already_shown(self, rel: str, digest: str, args: ReadFile, end: int) -> str:
+        """The answer to a repeat read of lines the agent already has, or "" (and the
+        read is recorded). Only a range already shown is refused: the rest of a long
+        file can always be read."""
+        call, seen_digest, shown = self._reads.get(rel, (0, "", 0))
+        if seen_digest != digest:
+            shown = 0  # never read, or changed since
+        if seen_digest == digest and args.start_line <= end <= shown:
+            if call == 0:
+                return f"{rel} was given to you in full above, unchanged since: use that."
+            return (
+                f"lines {args.start_line}-{end} of {rel} are unchanged since you read them at "
+                f"tool call {call}: they are still above in this conversation, use that copy."
+            )
+        if args.start_line <= shown + 1:  # extends what's been seen from line 1
+            self._reads[rel] = (self._calls, digest, max(shown, end))
+        return ""
 
     def _load_skill(self, args: LoadSkill) -> str:
         if args.name in self._skills_loaded:
@@ -450,7 +478,10 @@ class RepoTools:
         except (repo_paths.OutsideRepo, OSError, UnicodeDecodeError):
             # The tests didn't even start (e.g. a syntax error): show the raw output.
             return f"Tests could not run (exit code {exit_code}):\n{output}"
-        return summarise_test_report(json.loads(text))
+        try:
+            return summarise_test_report(json.loads(text))
+        except json.JSONDecodeError:  # cut short, e.g. the run timed out mid-write
+            return f"The test report was incomplete (exit code {exit_code}):\n{output}"
 
     def install(self) -> str:
         """Install the repo's packages; return "" on success, else the error output.
@@ -570,6 +601,11 @@ class RepoTools:
         spent[0] += time.monotonic() - started
         spent[1] += 1
         if result.timed_out:
+            if sandbox_e2b.enabled():
+                # E2B threw the sandbox away, and its node_modules with it: the next
+                # command gets a fresh box, so the packages must be installed again
+                self._installed = False
+                self._ws.installed_lock = ""
             return -1, f"timed out after {timeout_seconds // 60} minutes"
         return result.exit_code, clean_output(result.stdout + result.stderr)
 
@@ -583,19 +619,29 @@ def clean_output(text: str) -> str:
     return "\n".join(lines)
 
 
-def summarise_test_report(report: dict[str, Any]) -> str:
-    """vitest's JSON report as a short pass/fail list for the model."""
+def summarise_test_report(report: Any) -> str:
+    """vitest's JSON report as a short pass/fail list for the model. The report comes
+    from the sandbox and may be cut short, so every field is optional."""
+    if not isinstance(report, dict):
+        return "The test report couldn't be read."
     lines = [
-        f"{report['numPassedTests']} passed, {report['numFailedTests']} failed "
-        f"(of {report['numTotalTests']})"
+        f"{report.get('numPassedTests', '?')} passed, {report.get('numFailedTests', '?')} failed "
+        f"(of {report.get('numTotalTests', '?')})"
     ]
-    for file in report["testResults"]:
-        for test in file["assertionResults"]:
-            mark = "PASS" if test["status"] == "passed" else test["status"].upper()
-            lines.append(f"{mark}  {test['fullName']}")
-            for message in test.get("failureMessages", []):
-                lines.append("      " + clean_output(message).replace("\n", "\n      ")[:1000])
+    for file in _dicts(report.get("testResults")):
+        tests = _dicts(file.get("assertionResults"))
+        for test in tests:
+            status = str(test.get("status", "unknown"))
+            mark = "PASS" if status == "passed" else status.upper()
+            lines.append(f"{mark}  {test.get('fullName', '')}")
+            for message in test.get("failureMessages") or []:
+                lines.append("      " + clean_output(str(message)).replace("\n", "\n      ")[:1000])
         # A test file that crashed before its tests ran reports only a message.
-        if file["status"] == "failed" and not file["assertionResults"]:
-            lines.append(f"FAILED TO LOAD  {file['name']}\n      {clean_output(file['message'])}")
+        if file.get("status") == "failed" and not tests:
+            message = clean_output(str(file.get("message", "")))
+            lines.append(f"FAILED TO LOAD  {file.get('name', '')}\n      {message}")
     return "\n".join(lines)
+
+
+def _dicts(value: Any) -> list[dict[str, Any]]:
+    return [v for v in value if isinstance(v, dict)] if isinstance(value, list) else []

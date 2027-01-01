@@ -2,6 +2,7 @@
 
 import json
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 import httpx2
@@ -298,3 +299,40 @@ def test_the_models_reasoning_becomes_a_thought_before_its_actions() -> None:
     assert len(thought["text"]) == 1500
     # A reply without reasoning adds no thought
     assert [kind for kind, _ in events].count(EventKind.AGENT_THOUGHT) == 1
+
+
+def test_clearing_forgets_reads(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """A cleared read_file result tells the read guard, so the re-read works [F-33]."""
+    from agents import loop
+    from agents.repo_tools import RepoTools
+    from services.workspace import Workspace
+
+    monkeypatch.setattr(loop, "CLEAR_ABOVE_CHARS", 50)
+    monkeypatch.setattr(loop, "KEEP_TOOL_RESULTS", 1)
+    (tmp_path / "f0.ts").write_text("const a = 1;\n" * 10)
+    tools = RepoTools(Workspace(tmp_path, token=None), typecheck_after_edit=False)
+    # The 3rd spelled differently: the stuck detector refuses 3 identical calls
+    reads = [
+        call("read_file", {"path": p}, f"r{n}") for n, p in enumerate(["f0.ts"] * 2 + ["./f0.ts"])
+    ]
+    script = Script(*(reply(r) for r in reads), reply(call("finish", {"summary": "done"})))
+    results: list[str] = []
+
+    def handle(name: str, arguments: str) -> str:
+        results.append(tools.call(name, arguments))
+        return results[-1]
+
+    run_agent(
+        script.router(),
+        role=Role.DEVELOPER,
+        agent_run_id=1,
+        system="sys",
+        user="task",
+        tools=[],
+        handle=handle,
+        answer=Answer,
+        forget_reads=tools.forget_reads,
+    )
+    # The 2nd read came while the 1st was still shown; the 3rd after it was cleared
+    assert "unchanged since you read them" in results[1]
+    assert "const a = 1;" in results[2]

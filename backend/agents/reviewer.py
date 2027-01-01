@@ -24,7 +24,7 @@ from agents import repo_paths
 from agents.learner import repo_rules_block
 from agents.loop import EventSink, ignore_events, run_agent
 from agents.planner import Plan
-from agents.project_context import file_blocks, project_context
+from agents.project_context import file_blocks, given_in_full, project_context
 from agents.repo_tools import READ_ONLY_TOOLS, TOOL_ARGS, RepoTools, definitions
 from agents.rubric import AREAS, FLOOR, AreaScore, find_quote, rubric_text
 from agents.ticket_reader import TicketSpec
@@ -105,14 +105,16 @@ def review_changes(
     review starts from a clean, independent view. previous: the last review, on a
     re-review after fixes."""
     repo = RepoTools(workspace, typecheck_after_edit=False, context_given=True)
-    repo.mark_given(changed_paths(workspace.diff(base_sha)))
+    diff = workspace.diff(base_sha)
+    # From the whole diff, not the cut one: every changed file is in <changed_files>
+    changed = changed_paths(diff)
+    repo.mark_given(given_in_full(workspace.path, changed))
 
     def handle(name: str, arguments: str) -> str:
         if name in READ_ONLY_TOOLS:
             return repo.call(name, arguments)
         return f"ERROR: {name!r} is not available to the reviewer; you can only look."
 
-    diff = workspace.diff(base_sha)
     if len(diff) > MAX_DIFF_CHARS:
         diff = diff[:MAX_DIFF_CHARS] + "\n... (diff cut; read the files for the rest)"
     return run_agent(
@@ -120,7 +122,7 @@ def review_changes(
         role=Role.REVIEWER,
         agent_run_id=agent_run_id,
         system=SYSTEM_PROMPT,
-        user=_task(spec, plan, diff, dev_summary, previous, workspace)
+        user=_task(spec, plan, diff, changed, dev_summary, previous, workspace)
         + repo_rules_block(rules or []),
         tools=definitions({name: TOOL_ARGS[name] for name in READ_ONLY_TOOLS}),
         strong_reason=strong_reason,
@@ -129,6 +131,7 @@ def review_changes(
         max_tool_calls=MAX_TOOL_CALLS,
         max_tokens=MAX_OUTPUT_TOKENS,
         on_event=on_event,
+        forget_reads=repo.forget_reads,
     )
 
 
@@ -223,6 +226,7 @@ def _task(
     spec: TicketSpec,
     plan: Plan,
     diff: str,
+    changed: list[str],
     dev_summary: str,
     previous: Review | None,
     workspace: Workspace,
@@ -230,7 +234,6 @@ def _task(
     criteria = "\n".join(f"{n}. {c}" for n, c in enumerate(spec.acceptance_criteria, 1))
     changes = "\n".join(f"- {c.action} {c.path}: {c.what}" for c in plan.changes)
     conventions = "\n".join(f"- {c.what} (see {c.example})" for c in plan.conventions)
-    changed = changed_paths(diff)
     criteria, changes, conventions = escape(criteria), escape(changes), escape(conventions)
     task = f"""\
 <rubric>

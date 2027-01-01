@@ -173,6 +173,7 @@ def qa_ticket(
         max_tool_calls=MAX_TOOL_CALLS,
         max_tokens=MAX_OUTPUT_TOKENS,
         on_event=on_event,
+        forget_reads=tools.forget_reads,
         senior=True,  # may ask the escalation model for advice when stuck
     )
     if summary := tools.time_summary():

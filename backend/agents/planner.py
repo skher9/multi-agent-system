@@ -189,6 +189,7 @@ def plan_ticket(
         max_tool_calls=MAX_TOOL_CALLS,
         max_tokens=MAX_OUTPUT_TOKENS,
         on_event=on_event,
+        forget_reads=repo.forget_reads,
         senior=True,  # may ask the escalation model for advice when stuck
         strong_reason=strong_reason,
     )
