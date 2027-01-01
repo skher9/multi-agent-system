@@ -57,7 +57,10 @@ function finishedLine(data: Record<string, unknown>): { title: string; detail: s
     case "read_ticket":
       return data.ticket_status === "ready"
         ? { title: `Ticket is clear: ${data.criteria} acceptance criteria`, detail: "" }
-        : { title: `Ticket is unclear: ${data.questions} questions for the author`, detail: "" };
+        : {
+            title: `Ticket is unclear: ${data.questions} questions for the author`,
+            detail: Array.isArray(data.asked) ? data.asked.map(String).join(" · ") : "",
+          };
     case "plan":
       return { title: "Plan ready", detail: "" };
     case "create_subtasks":
@@ -82,6 +85,7 @@ const OUTCOMES: Record<string, string> = {
   blocked: "Stopped: questions posted on the ticket",
   plan_rejected: "Stopped: plan rejected",
   waiting_for_plan_approval: "Waiting for plan approval",
+  budget_used: "Stopped: the model budget is used up",
 };
 
 /** One argument's value, from tool-call JSON the backend may have cut short. */
@@ -152,10 +156,21 @@ export function feedItem(event: RunEvent): FeedItem | null {
       };
     case "run_ended": {
       const outcome = String(event.data.outcome);
-      return { ...base, tone: "good", title: OUTCOMES[outcome] ?? outcome, detail: "" };
+      return {
+        ...base,
+        tone: outcome === "budget_used" ? "bad" : "good",
+        title: OUTCOMES[outcome] ?? outcome,
+        detail: String(event.data.message ?? ""),
+      };
     }
     case "run_failed":
-      return { ...base, tone: "bad", title: "Run failed", detail: String(event.data.error) };
+      // A plain sentence when the backend knows why (timed out, restarted), else the error
+      return {
+        ...base,
+        tone: "bad",
+        title: "Run failed",
+        detail: String(event.data.message ?? event.data.error),
+      };
     default:
       return null;
   }

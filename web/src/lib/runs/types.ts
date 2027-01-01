@@ -41,5 +41,7 @@ export type RunView = {
   title: string;
   prUrl: string | null;
   links?: RunLinks; // live runs only; the sample has none
+  demo?: boolean; // on the demo project (live runs only)
+  projectId?: number; // the user's own project, for API calls about the run
   events: RunEvent[];
 };

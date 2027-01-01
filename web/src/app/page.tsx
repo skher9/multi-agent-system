@@ -4,12 +4,12 @@ import { Chip } from "@/components/ui/chip";
 import type { Tone } from "@/components/ui/tone";
 import { AGENTS, agentTone } from "@/lib/agents";
 
-// Benchmark: the same 6 tickets on the same repo, before and after (docs in the repo)
-// Benchmark rounds, before and after; every number is in RESULTS.md
+// Benchmark: the same six tickets on the same repo, first round against the latest
+// (base-1 vs final-2); every number is in RESULTS.md, section 1
 const RESULTS: [before: string, after: string, label: string, tone: Tone][] = [
-  ["5 of 6", "9 of 9", "tickets end in a reviewed pull request", "mint"],
-  ["6 of 8", "8 of 9", "meet the quality bar, graded by an outside model", "butter"],
-  ["~50%", "~20%", "of tool calls wasted", "sky"],
+  ["5 of 6", "6 of 6", "tickets end in a correct pull request", "mint"],
+  ["₹102", "₹5.73", "in model cost for all six", "butter"],
+  ["48%", "11%", "of the developer's tool calls wasted", "sky"],
 ];
 const RESULTS_URL = "https://github.com/skher9/multi-agent-system/blob/main/RESULTS.md";
 
@@ -154,8 +154,8 @@ function Results() {
           Measured, not promised.
         </h2>
         <p className="max-w-sm text-sm leading-relaxed text-muted">
-          The same benchmark tickets on the same repo, before and after the work on context, checks
-          and models.{" "}
+          The same six benchmark tickets on the same repo, before and after the work on context,
+          checks and models. One run per setup, so each number is a point, not a spread.{" "}
           <a href={RESULTS_URL} className="font-semibold text-ink underline underline-offset-4">
             Every round and what broke
           </a>

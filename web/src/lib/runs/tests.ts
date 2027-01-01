@@ -6,7 +6,7 @@ export type TestCase = {
   title: string;
   steps: string[];
   expected: string;
-  passed: boolean;
+  passed: boolean | null; // null = not verified (the browser tests didn't report)
   seconds: number;
   video: string; // "" = no recording was kept
   error: string;
@@ -14,11 +14,12 @@ export type TestCase = {
 
 const API_ORIGIN = new URL(process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000").origin;
 
-/** A recording's address, only if it really is one of our API's recordings. */
+/** A recording's address, only if it really is one of our API's recordings. A path
+ * ("/recordings/...", as the replay stores them) is on the API's current address. */
 function recording(value: unknown): string {
   if (typeof value !== "string" || !value) return "";
   try {
-    const url = new URL(value);
+    const url = new URL(value, API_ORIGIN);
     return url.origin === API_ORIGIN && url.pathname.startsWith("/recordings/") ? url.href : "";
   } catch {
     return "";
@@ -28,7 +29,9 @@ function recording(value: unknown): string {
 function testCase(value: unknown): TestCase | null {
   if (typeof value !== "object" || value === null) return null;
   const raw = value as Record<string, unknown>;
-  if (typeof raw.title !== "string" || typeof raw.passed !== "boolean") return null;
+  const passed = raw.passed === null ? null : raw.passed;
+  if (typeof raw.title !== "string" || (typeof passed !== "boolean" && passed !== null))
+    return null;
   return {
     criterion: Number(raw.criterion) || 0,
     title: raw.title,
@@ -36,7 +39,7 @@ function testCase(value: unknown): TestCase | null {
       ? raw.steps.filter((s): s is string => typeof s === "string")
       : [],
     expected: typeof raw.expected === "string" ? raw.expected : "",
-    passed: raw.passed,
+    passed,
     seconds: Number(raw.seconds) || 0,
     video: recording(raw.video),
     error: typeof raw.error === "string" ? raw.error : "",

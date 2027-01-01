@@ -1,10 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 
-import { Button, ButtonLink } from "@/components/button";
+import { Button } from "@/components/button";
 import { useOwnProject, type OwnProjectState } from "@/components/own-project";
 import { CONTACT_EMAIL } from "@/components/legal";
 import { Card } from "@/components/ui/card";
@@ -17,17 +17,15 @@ import { runHref } from "@/lib/runs/use-runs";
 
 type Project = components["schemas"]["ProjectLinks"];
 
-const POLL_MS = 5000;
 // Same shape the API accepts (backend/services/figma.py)
 const FIGMA_LINK = /^https:\/\/(www\.)?figma\.com\/(design|file|proto)\/[A-Za-z0-9]{10,64}/;
-
-type Job = { id: string; ticket: string; status: string; result?: unknown; href: string };
 
 /** Start a run for a Jira ticket, on the demo project or the user's own, then open its
  * live run window. */
 export function StartRun() {
   const router = useRouter();
-  const [job, setJob] = useState<Job | null>(null);
+  // "Edit and try again" from a run whose ticket had questions (result-card.tsx)
+  const retryTitle = useSearchParams().get("title") ?? "";
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const [demo, setDemo] = useState<Project | null>(null);
@@ -90,22 +88,9 @@ export function StartRun() {
     }
     spendOne();
     const href = runHref({ ticket: data.ticket, project_id: projectId ?? 0, demo: !useOwn });
-    setJob({ id: data.job_id, ticket: data.ticket, status: "PENDING", href });
-    router.push(href); // watch it live
+    // Watch it live; the run page asks about the job until the run shows up
+    router.push(`${href}${href.includes("?") ? "&" : "?"}job=${data.job_id}`);
   }
-
-  const running = job !== null && !["SUCCESS", "FAILURE"].includes(job.status);
-  const jobId = job?.id;
-
-  useEffect(() => {
-    if (!jobId || !running) return;
-    const timer = setInterval(async () => {
-      const { data } = await api.GET("/jobs/{job_id}", { params: { path: { job_id: jobId } } });
-      if (data)
-        setJob((current) => current && { ...current, status: data.status, result: data.result });
-    }, POLL_MS);
-    return () => clearInterval(timer);
-  }, [jobId, running]);
 
   return (
     <Card tone="sky" className="h-fit">
@@ -120,7 +105,7 @@ export function StartRun() {
       <p className="mt-1 text-sm text-muted">
         {useOwn
           ? "Enter a ticket from your Jira. The agents read it, plan, build, test and open a pull request."
-          : "Describe a change to the demo app. We write it up as a Jira ticket, then the agents plan, build, test and open a pull request. Only you can see it."}
+          : "Describe a change to the demo app. We write it up as a Jira ticket, then the agents plan, build, test and open a pull request. Only you can see the run here; the pull request is public."}
       </p>
       {own?.ready && (
         <fieldset className="mt-4 grid grid-cols-2 gap-1 rounded-2xl border-ink-line bg-canvas p-1 text-sm">
@@ -165,6 +150,7 @@ export function StartRun() {
                 minLength={5}
                 maxLength={120}
                 placeholder="Add a contact page"
+                defaultValue={retryTitle}
                 autoComplete="off"
                 className={INPUT}
               />
@@ -222,35 +208,12 @@ export function StartRun() {
             .
           </p>
         )}
-        <Button type="submit" disabled={pending || running || outOfRuns} className="w-full">
-          {pending ? "Starting…" : running ? "Run in progress…" : "Start run"}
+        <Button type="submit" disabled={pending || outOfRuns} className="w-full">
+          {pending ? "Starting…" : "Start run"}
         </Button>
       </form>
-      {job && (
-        <aside
-          aria-live="polite"
-          className="mt-4 rounded-2xl border-ink-line bg-canvas p-3 text-sm"
-        >
-          <p className="flex flex-wrap items-center gap-2">
-            <Chip tone="butter" mono>
-              {job.ticket}
-            </Chip>
-            <span className="text-muted">{describe(job)}</span>
-          </p>
-          <ButtonLink href={job.href} size="sm" className="mt-3">
-            Watch it live →
-          </ButtonLink>
-        </aside>
-      )}
     </Card>
   );
-}
-
-function describe(job: Job): string {
-  if (job.status === "FAILURE") return `failed (${String(job.result)})`;
-  if (job.status === "SUCCESS") return `finished: ${String(job.result).replaceAll("_", " ")}`;
-  if (job.status === "STARTED") return "running…";
-  return "queued…";
 }
 
 function keyHint(project: Project | null): string {

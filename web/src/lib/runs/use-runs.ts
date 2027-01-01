@@ -9,28 +9,46 @@ import type { components } from "@/lib/api/schema";
 
 export type Run = components["schemas"]["RunSummary"];
 
-const REFRESH_MS = 10_000;
+const LIVE_MS = 10_000; // while a run is going on
+const IDLE_MS = 60_000; // nothing live: a slow check, so a new run still shows up
+const ERROR_MS = 30_000;
 
-/** The latest runs, newest first, refreshed every 10 seconds. null while loading. */
+/** How long until the runs are asked for again: soon only while one is live. */
+export function refreshDelay(runs: Run[] | undefined): number {
+  if (!runs) return ERROR_MS;
+  return runs.some((run) => statusOf(run).live) ? LIVE_MS : IDLE_MS;
+}
+
+/** The latest runs, newest first, refreshed while the tab is open (every 10 seconds
+ * while a run is live, else every minute). null while loading. */
 export function useRuns(): { runs: Run[] | null; error: boolean } {
   const [runs, setRuns] = useState<Run[] | null>(null);
   const [error, setError] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     async function load() {
-      const { data } = await api.GET("/runs");
+      if (document.hidden) return; // a hidden tab asks nothing; showing it again reloads
+      const data = await api
+        .GET("/runs")
+        .then((result) => result.data)
+        .catch(() => undefined);
       if (cancelled) return;
-      if (data) {
-        setRuns(data);
-        setError(false);
-      } else setError(true);
+      if (data) setRuns(data);
+      setError(!data);
+      timer = setTimeout(load, refreshDelay(data));
     }
+    function onVisibility() {
+      clearTimeout(timer);
+      load();
+    }
+    document.addEventListener("visibilitychange", onVisibility);
     load();
-    const timer = setInterval(load, REFRESH_MS);
     return () => {
       cancelled = true;
-      clearInterval(timer);
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, []);
 
@@ -52,6 +70,12 @@ export const STATUS: Record<
   blocked: { label: "Questions on Jira", tone: "butter", group: "needs" },
   plan_rejected: { label: "Plan rejected", tone: "plain", group: "stopped" },
   failed: { label: "Failed", tone: "rose", group: "stopped" },
+  timed_out: { label: "Took too long", tone: "rose", group: "stopped" },
+  budget_used: { label: "Budget used", tone: "rose", group: "stopped" },
+  // The server restarted mid-run; the run carries on by itself
+  interrupted: { label: "Resuming", tone: "sky", group: "running", live: true },
+  // Its worker stopped answering; the next run of the ticket takes over
+  stalled: { label: "Stalled", tone: "rose", group: "stopped" },
 };
 
 /** A run's page. Runs on the user's own project name it, since ticket keys can repeat

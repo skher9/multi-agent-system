@@ -10,7 +10,7 @@ export const metadata: Metadata = {
 
 export default function PrivacyPage() {
   return (
-    <LegalPage title="Privacy policy" updated="6 November 2026">
+    <LegalPage title="Privacy policy" updated="1 January 2027">
       <p>
         Agent Dev Team is a portfolio project by Shravani Kher. This page says plainly what it
         stores about you, why, and how to remove it.
@@ -97,6 +97,11 @@ export default function PrivacyPage() {
           <li>
             <strong>Cloudflare R2:</strong> stores the code maps agents use to find their way around
             a repository, and the test recordings.
+          </li>
+          <li>
+            <strong>Atlassian (Jira):</strong> holds the tickets. What you describe on the demo is
+            written up as a ticket in our Jira; on your own project, the agents read and comment on
+            your Jira.
           </li>
           <li>
             <strong>Figma:</strong> only when a ticket links a design; the agents read that file.
