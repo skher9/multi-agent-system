@@ -25,8 +25,9 @@ from agents.learner import repo_rules_block
 from agents.loop import EventSink, ignore_events, run_agent
 from agents.planner import Plan
 from agents.project_context import file_blocks, given_in_full, project_context
+from agents.quality import added_line_numbers
 from agents.repo_tools import READ_ONLY_TOOLS, TOOL_ARGS, RepoTools, definitions
-from agents.rubric import AREAS, FLOOR, AreaScore, find_quote, rubric_text
+from agents.rubric import AREAS, FLOOR, AreaScore, quote_lines, rubric_text
 from agents.ticket_reader import TicketSpec
 from agents.untrusted import escape
 from llm_router.models import Role
@@ -127,7 +128,12 @@ def review_changes(
         tools=definitions({name: TOOL_ARGS[name] for name in READ_ONLY_TOOLS}),
         strong_reason=strong_reason,
         handle=handle,
-        answer=_checked_review(len(spec.acceptance_criteria), workspace.path),
+        answer=_checked_review(
+            len(spec.acceptance_criteria),
+            workspace.path,
+            workspace.diff(base_sha),
+            set(workspace.tracked_files()),
+        ),
         max_tool_calls=MAX_TOOL_CALLS,
         max_tokens=MAX_OUTPUT_TOKENS,
         on_event=on_event,
@@ -160,9 +166,18 @@ def _where(issue: Issue) -> str:
     return f"{issue.path}:{issue.line}" if issue.line else issue.path
 
 
-def _checked_review(criteria_count: int, root: Path) -> type[Review]:
+# An issue's quote must start this close to a line the change adds: an issue is about
+# the change, and boilerplate ("export default function") matches anywhere
+NEAR_ADDED_LINES = 3
+
+
+def _checked_review(criteria_count: int, root: Path, diff: str, tracked: set[str]) -> type[Review]:
     """Review plus the rules that need this ticket and repo: every criterion checked, the
-    rubric's floor and ceiling, and quotes that are really in the code."""
+    rubric's floor and ceiling, quotes that are really in the code, issues about the
+    changed files, and (to approve) tests that exist.
+    diff: the whole change under review; tracked: the files on the branch."""
+    changed = set(changed_paths(diff))
+    added = added_line_numbers(diff)
 
     class CheckedReview(Review):
         __doc__ = Review.__doc__
@@ -176,6 +191,15 @@ def _checked_review(criteria_count: int, root: Path) -> type[Review]:
                 )
             if self.verdict == "approve" and not all(c.met for c in self.criteria_check):
                 raise ValueError("a criterion isn't met, so the verdict must be changes_requested")
+            if self.verdict == "approve":
+                untested = [
+                    c.number for c in self.criteria_check if not _names_a_file(c.test, tracked)
+                ]
+                if untested:
+                    raise ValueError(
+                        f"to approve, each criterion's test must name a test file on the "
+                        f"branch (file: test name). Check criteria {untested}"
+                    )
             return self
 
         @model_validator(mode="after")
@@ -199,7 +223,12 @@ def _checked_review(criteria_count: int, root: Path) -> type[Review]:
         @model_validator(mode="after")
         def _quotes_are_real(self) -> Self:
             problems = []
-            for issue in [*self.issues, *self.suggestions]:
+            for issue in self.issues:
+                if issue.path not in changed:
+                    problems.append(f"{issue.path}: not a file this change touches")
+            # An issue sends the work back, so it must be about the change itself
+            quoted = [(i, True) for i in self.issues] + [(s, False) for s in self.suggestions]
+            for issue, sends_back in quoted:
                 if not issue.quote.strip():
                     continue  # about something missing: nothing to quote
                 try:
@@ -207,11 +236,22 @@ def _checked_review(criteria_count: int, root: Path) -> type[Review]:
                 except (repo_paths.OutsideRepo, OSError, UnicodeDecodeError):
                     problems.append(f"{issue.path}: can't be read, so nothing can be quoted")
                     continue
-                issue.line = find_quote(text, issue.quote)
-                if not issue.line:
+                lines = quote_lines(text, issue.quote)
+                if not lines:
                     problems.append(
                         f"{issue.path}: this quote isn't in the file: {issue.quote[:120]!r}"
                     )
+                    continue
+                if sends_back:
+                    near = added.get(issue.path, set())
+                    lines = [n for n in lines if _near_added(n, issue.quote, near)]
+                    if not lines:
+                        problems.append(
+                            f"{issue.path}: this quote isn't in or next to the lines the "
+                            f"change adds: {issue.quote[:120]!r}"
+                        )
+                        continue
+                issue.line = lines[0]
             if problems:
                 raise ValueError(
                     "a quote must be copied exactly from the file as it is now. Fix or drop "
@@ -220,6 +260,22 @@ def _checked_review(criteria_count: int, root: Path) -> type[Review]:
             return self
 
     return CheckedReview
+
+
+def _near_added(line: int, quote: str, added: set[int]) -> bool:
+    """The quote (starting at `line`) overlaps, or sits within NEAR_ADDED_LINES of, an
+    added line."""
+    last = line + max(len(quote.strip().splitlines()), 1) - 1
+    return any(line - NEAR_ADDED_LINES <= n <= last + NEAR_ADDED_LINES for n in added)
+
+
+def _names_a_file(test: str, tracked: set[str]) -> bool:
+    """`test` ("e2e/contact.spec.ts: shows the form") starts with a file on the branch:
+    its full path, or the end of one ("contact.spec.ts")."""
+    name = test.strip().strip("`").split(":")[0].split(" ")[0].strip("`")
+    if not name:
+        return False
+    return name in tracked or any(path.endswith(f"/{name}") for path in tracked)
 
 
 def _task(
