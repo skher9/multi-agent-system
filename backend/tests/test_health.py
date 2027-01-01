@@ -62,3 +62,15 @@ def test_openapi_spec_is_served() -> None:
     response = TestClient(app).get("/openapi.json")
     assert response.status_code == 200
     assert "/health" in response.json()["paths"]
+
+
+def test_health_is_cached(monkeypatch: pytest.MonkeyPatch) -> None:
+    from api import health as health_module
+    from api.config import get_settings
+
+    calls: list[int] = []
+    monkeypatch.setattr(health_module, "_cached", None)
+    checks = {"github": lambda _settings: calls.append(1)}
+    for _ in range(20):
+        report = health_module.cached_checks(checks, get_settings())  # type: ignore[arg-type]
+    assert report.status == "ok" and len(calls) == 1

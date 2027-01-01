@@ -7,6 +7,8 @@ A check function takes the settings and either returns (healthy) or raises.
 The real checks and their registry live in api/health_checks.py.
 """
 
+import threading
+import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeoutError
@@ -46,8 +48,9 @@ def run_checks(checks: dict[str, CheckFn], settings: Settings) -> HealthReport:
     """Run every check in parallel so one slow service can't stall the others."""
     services: dict[str, ServiceStatus] = {}
     if checks:
-        with ThreadPoolExecutor(max_workers=len(checks)) as pool:
-            futures = {name: pool.submit(check, settings) for name, check in checks.items()}
+        pool = ThreadPoolExecutor(max_workers=len(checks))
+        futures = {name: pool.submit(check, settings) for name, check in checks.items()}
+        try:
             for name, future in futures.items():
                 try:
                     future.result(timeout=CHECK_TIMEOUT_SECONDS)
@@ -58,6 +61,23 @@ def run_checks(checks: dict[str, CheckFn], settings: Settings) -> HealthReport:
                     services[name] = ServiceStatus(status="error", detail="Timed out")
                 except Exception as exc:  # any failure means "error", never a crash
                     services[name] = ServiceStatus(status="error", detail=_describe(exc))
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)  # a hung check can't hold the request
 
     all_ok = all(s.status == "ok" for s in services.values())
     return HealthReport(status="ok" if all_ok else "degraded", services=services)
+
+
+CACHE_SECONDS = 30
+_cache_lock = threading.Lock()
+_cached: tuple[float, HealthReport] | None = None
+
+
+def cached_checks(checks: dict[str, CheckFn], settings: Settings) -> HealthReport:
+    """run_checks at most once every CACHE_SECONDS, one run at a time: /health is public,
+    and each run spends the service GitHub token's rate limit that every agent run needs."""
+    global _cached
+    with _cache_lock:  # single flight: callers during a run wait for its result
+        if _cached is None or time.monotonic() - _cached[0] > CACHE_SECONDS:
+            _cached = (time.monotonic(), run_checks(checks, settings))
+        return _cached[1]
