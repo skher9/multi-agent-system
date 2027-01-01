@@ -61,10 +61,15 @@ def test_exists_and_presigned_get(storage: R2Storage) -> None:
 
 
 def test_one_r2_client_per_process() -> None:
+    from pydantic import SecretStr
+
     from api.config import Settings
     from api.health_checks import r2_from_settings
 
     settings = Settings(
-        r2_account_id="a", r2_access_key_id="k", r2_secret_access_key="s", r2_bucket="b"
+        r2_account_id="a",
+        r2_access_key_id=SecretStr("k"),
+        r2_secret_access_key=SecretStr("s"),
+        r2_bucket="b",
     )
     assert r2_from_settings(settings) is r2_from_settings(settings)

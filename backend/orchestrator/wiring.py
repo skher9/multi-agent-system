@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from api.config import Settings
 from api.health_checks import r2_from_settings
 from db.session import make_session_factory
-from llm_router.budget import db_agent_spend, db_daily_spend, db_story_spend
+from llm_router.budget import DbSandboxMeter, db_agent_spend, db_daily_spend, db_story_spend
 from llm_router.recorder import db_recorder
 from llm_router.router import LlmRouter
 from orchestrator.checkpoints import postgres_checkpointer
@@ -76,13 +76,6 @@ def open_pipeline(
         and settings.r2_bucket
     ):
         raise NotConfiguredError(", ".join(missing))
-    if settings.sandbox_backend == "e2b":
-        if not settings.e2b_api_key:
-            raise NotConfiguredError("E2B_API_KEY (SANDBOX_BACKEND is e2b)")
-        sandbox_e2b.configure(sandbox_e2b.Config(settings.e2b_api_key.get_secret_value()))
-    else:
-        sandbox_e2b.configure(None)
-
     factory = make_session_factory(db_url)
     # Where humans answer a paused plan; own projects' runs name their project
     run_page = ""
@@ -90,6 +83,18 @@ def open_pipeline(
         run_page = f"{settings.website_url.rstrip('/')}/runs/{{ticket}}"
         if project_id is not None:
             run_page += f"?project={project_id}"
+
+    if settings.sandbox_backend != "e2b":
+        sandbox_e2b.configure(None)
+    elif not settings.e2b_api_key:
+        raise NotConfiguredError("E2B_API_KEY (SANDBOX_BACKEND is e2b)")
+    else:
+        sandbox_e2b.configure(
+            sandbox_e2b.Config(
+                settings.e2b_api_key.get_secret_value(),
+                meter=DbSandboxMeter(factory, settings.daily_sandbox_minutes),
+            )
+        )
     if project_id is None:
         own = Credentials(
             jira_site=settings.jira_base_url,

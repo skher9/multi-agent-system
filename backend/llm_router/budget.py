@@ -13,7 +13,7 @@ from decimal import Decimal
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from db.models import AgentRun, LlmCall, Task
+from db.models import AgentRun, LlmCall, SandboxUsage, Task
 
 # Given an agent run, return ₹ already spent on its whole story.
 SpendLookup = Callable[[int], Decimal]
@@ -65,6 +65,47 @@ class DailyBudgetExceededError(BudgetExceededError):
     def __init__(self, spent_inr: Decimal, budget_inr: Decimal) -> None:
         super().__init__(spent_inr, budget_inr)
         self.args = (f"daily budget used: ₹{spent_inr} of ₹{budget_inr} in 24 hours",)
+
+
+class SandboxBudgetExceededError(DailyBudgetExceededError):
+    """The last 24 hours of cloud sandboxes used the daily sandbox minutes."""
+
+    def __init__(self, minutes: Decimal, budget_minutes: Decimal) -> None:
+        super().__init__(minutes, budget_minutes)
+        self.args = (f"daily sandbox time used: {minutes} of {budget_minutes} minutes",)
+
+
+class DbSandboxMeter:
+    """services.sandbox_e2b's meter: one sandbox_usage row per sandbox, and no new sandbox
+    once the last 24 hours reach daily_minutes (E2B has no spend limit of its own)."""
+
+    def __init__(self, factory: sessionmaker[Session], daily_minutes: Decimal) -> None:
+        self._factory = factory
+        self._daily_minutes = daily_minutes
+
+    def minutes_today(self) -> Decimal:
+        since = func.now() - timedelta(hours=24)
+        total = select(func.coalesce(func.sum(SandboxUsage.seconds), 0)).where(
+            SandboxUsage.created_at >= since
+        )
+        with self._factory() as session:
+            return (Decimal(session.scalar(total) or 0) / 60).quantize(Decimal("0.1"))
+
+    def check(self) -> None:
+        minutes = self.minutes_today()
+        if minutes >= self._daily_minutes:
+            raise SandboxBudgetExceededError(minutes, self._daily_minutes)
+
+    def started(self, seconds: float) -> int:
+        with self._factory.begin() as session:
+            row = SandboxUsage(seconds=Decimal(str(round(seconds, 1))))
+            session.add(row)
+            session.flush()
+            return row.id
+
+    def ran(self, usage_id: int, seconds: float) -> None:
+        with self._factory.begin() as session:
+            session.get_one(SandboxUsage, usage_id).seconds = Decimal(str(round(seconds, 1)))
 
 
 def db_story_spend(session_factory: sessionmaker[Session]) -> SpendLookup:

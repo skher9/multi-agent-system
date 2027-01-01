@@ -149,3 +149,22 @@ def test_reconcile_flags_spend_we_did_not_record(
     assert ours >= Decimal("1")  # ours, plus whatever else the test branch has today
     assert not reconcile(client(float(ours)), factory, Decimal("96.5")).unaccounted
     assert reconcile(client(float(ours * 2 + 1)), factory, Decimal("96.5")).unaccounted
+
+
+def test_sandbox_meter_books_corrects_and_caps(factory: sessionmaker[Session]) -> None:
+    from db.models import SandboxUsage
+    from llm_router.budget import DbSandboxMeter, SandboxBudgetExceededError
+
+    before = DbSandboxMeter(factory, Decimal("1000000")).minutes_today()
+    meter = DbSandboxMeter(factory, before + 10)
+    usage_id = meter.started(900)
+    try:
+        assert meter.minutes_today() == before + 15
+        with pytest.raises(SandboxBudgetExceededError, match="daily sandbox time used"):
+            meter.check()
+        meter.ran(usage_id, 60)
+        assert meter.minutes_today() == before + 1
+        meter.check()  # under the cap again
+    finally:
+        with factory.begin() as session:
+            session.delete(session.get_one(SandboxUsage, usage_id))

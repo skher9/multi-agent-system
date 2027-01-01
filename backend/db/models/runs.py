@@ -108,3 +108,13 @@ class DemoRun(IdMixin, TimestampMixin, Base):
 
     user_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="CASCADE"))
     ticket: Mapped[str] = mapped_column(String(32))  # Jira key, e.g. KAN-12
+
+
+class SandboxUsage(IdMixin, TimestampMixin, Base):
+    """One cloud sandbox's life (E2B bills per second alive), for the daily sandbox cap.
+    Booked pessimistically when it starts and corrected when it is killed."""
+
+    __tablename__ = "sandbox_usage"
+    __table_args__ = (Index("ix_sandbox_usage_created_at", "created_at"),)
+
+    seconds: Mapped[Decimal] = mapped_column(Numeric(10, 1))
