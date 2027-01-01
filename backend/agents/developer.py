@@ -175,7 +175,8 @@ def _checked_done(
                 return self  # stopping for a human: nothing to check
             if not tools.changed_files:
                 raise ValueError("you haven't changed any files yet")
-            if require_test and not any(TEST_FILE.search(p) for p in tools.changed_files):
+            kept = tools.changed_files - tools.deleted_files  # deleting a test isn't one
+            if require_test and not any(TEST_FILE.search(p) for p in kept):
                 raise ValueError("write or update at least one test file for this work")
             failures = check()
             if failures:

@@ -195,6 +195,7 @@ class RepoTools:
         self._library_reads = 0
         self._skills_loaded: set[str] = set()
         self.changed_files: set[str] = set()  # for the handoff: what the agent touched
+        self.deleted_files: set[str] = set()  # of those, the ones it deleted
         self._installed = False  # packages: installed on first need (see _needs_packages)
         # Seconds spent in the sandbox, by kind of work -> [total seconds, runs]
         self.sandbox_time: dict[str, list[float]] = {}
@@ -421,6 +422,7 @@ class RepoTools:
             )
         path.write_text(text.replace(args.old_text, args.new_text))
         self.changed_files.add(self._rel(path))
+        self.deleted_files.discard(self._rel(path))
         return f"Edited {args.path}." + self._after_edit()
 
     def _create_file(self, args: CreateFile) -> str:
@@ -430,6 +432,7 @@ class RepoTools:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(args.content)
         self.changed_files.add(self._rel(path))
+        self.deleted_files.discard(self._rel(path))
         return f"Created {args.path}." + self._after_edit()
 
     def _delete_file(self, args: DeleteFile) -> str:
@@ -438,6 +441,7 @@ class RepoTools:
             raise ToolError(f"{args.path!r} is not a file")
         path.unlink()
         self.changed_files.add(self._rel(path))
+        self.deleted_files.add(self._rel(path))
         return f"Deleted {args.path}." + self._after_edit()
 
     def _after_edit(self) -> str:

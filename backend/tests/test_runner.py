@@ -103,7 +103,9 @@ def test_qa_unexpected_exception_still_pushes(
     """A QA hiccup threw away a branch that passed every check [F-07]."""
     base = branch_on_origin(pipeline)
     monkeypatch.setattr(
-        runner, "run_gate", lambda tools, ws, base: GateResult(passed={"lint": True}, failures=[])
+        runner,
+        "run_gate",
+        lambda tools, ws, base, deletions: GateResult(passed={"lint": True}, failures=[]),
     )
 
     def broken_qa(router: Any, spec: Any, plan: Any, ws: Any, **_: Any) -> Any:

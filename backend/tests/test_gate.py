@@ -71,7 +71,49 @@ def test_scan_catches(line: str) -> None:
     "line", ["const rest = items.slice(1)", "// the form keeps the existing value", "skip-link"]
 )
 def test_scan_leaves_ordinary_code_alone(line: str) -> None:
-    assert scan(added_lines(f"+++ b/a.ts\n+{line}\n")) == {"placeholders": [], "secrets": []}
+    assert scan(added_lines(f"+++ b/a.ts\n+{line}\n")) == {
+        "placeholders": [],
+        "secrets": [],
+        "shortcuts": [],
+    }
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'it.skip("renders", () => {})',
+        'test.only("renders", () => {})',
+        'describe.only("page", () => {})',
+        'it.todo("later")',
+        'xit("renders", () => {})',
+        "// @ts-ignore",
+        "// eslint-disable-next-line no-console",
+        "} catch (error) {}",
+        "} catch {}",
+    ],
+)
+def test_gate_fails_on_new_skip_or_only(line: str) -> None:
+    """Skipping a test or silencing a check isn't fixing the code [F-38, F-115]."""
+    assert scan(added_lines(f"+++ b/a.test.ts\n+{line}\n"))["shortcuts"]
+
+
+def test_gate_fails_on_unplanned_test_deletion(
+    origin: str,  # noqa: F811
+    fake_checks: list[list[str]],  # noqa: F811
+) -> None:
+    with Workspace.clone(origin) as ws:
+        (ws.path / "a.test.ts").write_text("test('x', () => {})\n")
+        (ws.path / "old.test.ts").write_text("test('y', () => {})\n")
+        git("add", ".", cwd=ws.path)
+        git("commit", "--quiet", "-m", "tests", cwd=ws.path)
+        base = ws.head_sha()
+        (ws.path / "a.test.ts").unlink()
+        (ws.path / "old.test.ts").unlink()
+        result = run_gate(RepoTools(ws), ws, base, {"old.test.ts"})
+    assert result.passed["deleted tests"] is False
+    assert result.failures[-1].endswith(
+        "doesn't delete (fix the code or the test instead):\na.test.ts"
+    )
 
 
 def test_run_gate_reports_each_check_and_scan(
@@ -84,13 +126,15 @@ def test_run_gate_reports_each_check_and_scan(
         (ws.path / "a.ts").write_text("// TODO: implement\n")
         git("add", ".", cwd=ws.path)
         git("commit", "--quiet", "-m", "x", cwd=ws.path)
-        result = run_gate(RepoTools(ws), ws, base)
+        result = run_gate(RepoTools(ws), ws, base, set())
     assert result.passed == {
         "lint": False,
         "typecheck": True,
         "unit tests": True,
         "placeholders": False,
         "secrets": True,
+        "shortcuts": True,
+        "deleted tests": True,
     }
     assert not result.ok
     assert result.failures[1].startswith("placeholders found in added lines:\na.ts:")
@@ -114,9 +158,9 @@ def test_the_gate_builds_the_app_when_the_repo_has_a_build_script(
     monkeypatch.setattr(quality, "run_scanners", lambda workspace, files: None)
     with Workspace.clone(origin) as ws:
         base = ws.head_sha()
-        no_script = run_gate(RepoTools(ws), ws, base)
+        no_script = run_gate(RepoTools(ws), ws, base, set())
         (ws.path / "package.json").write_text('{"scripts": {"build": "next build"}}')
-        result = run_gate(RepoTools(ws), ws, base)
+        result = run_gate(RepoTools(ws), ws, base, set())
     assert "build" not in no_script.passed and no_script.ok
     assert commands[-4:] == ["pnpm lint", "pnpm typecheck", "pnpm test", "pnpm build"]
     assert result.passed["build"] is False and result.passed["lint"] is True
@@ -447,7 +491,7 @@ def test_make_verify_fixes_then_tests_then_pushes(
 
     gates = [GateResult(passed={"lint": False, "secrets": True}, failures=["lint failed"])]
     monkeypatch.setattr(RepoTools, "install", lambda self: "")
-    monkeypatch.setattr(runner, "run_gate", lambda tools, ws, base: gates.pop(0))
+    monkeypatch.setattr(runner, "run_gate", lambda tools, ws, base, deletions: gates.pop(0))
     monkeypatch.setattr(runner, "project_rules", lambda factory, project_id: [])  # no database
     notes = QualityFindings(ran=True, notes=["e2e/contact.spec.ts:1-6 repeats itself"])
     monkeypatch.setattr(runner, "scan_code", lambda ws, diff: notes)

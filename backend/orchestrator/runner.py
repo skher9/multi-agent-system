@@ -349,13 +349,14 @@ def make_verify(
         tools = RepoTools(workspace, typecheck_after_edit=False)
         if error := tools.install():
             raise RuntimeError(error)
-        gate = run_gate(tools, workspace, base_sha)
+        deletions = {c.path for c in plan.changes if c.action == "delete"}
+        gate = run_gate(tools, workspace, base_sha, deletions)
         fixer_summary = ""
         if not gate.ok:
             latest = [gate]  # the gate as the fixer's finish last ran it
 
             def gate_failures() -> list[str]:
-                latest[0] = run_gate(tools, workspace, base_sha)
+                latest[0] = run_gate(tools, workspace, base_sha, deletions)
                 return latest[0].failures
 
             with start_agent(Role.FIXER) as run_id:

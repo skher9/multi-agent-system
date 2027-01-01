@@ -21,7 +21,7 @@ from pydantic import BaseModel
 from agents.qa import QaReport
 from agents.quality import scan_code
 from agents.redact import SECRETS
-from agents.repo_tools import BUILD_CHECK, CHECKS, RepoTools
+from agents.repo_tools import BUILD_CHECK, CHECKS, TEST_FILE, RepoTools
 from services.workspace import Workspace
 
 PLACEHOLDERS = re.compile(
@@ -32,7 +32,16 @@ PLACEHOLDERS = re.compile(
     r"|(implementation|your code) (goes )?here",
     re.IGNORECASE,
 )
-SCANS = ("placeholders", "secrets")
+# Ways to make checks pass without the work: skipping or only-running tests, silencing
+# the type checker or the linter, swallowing errors
+SHORTCUTS = re.compile(
+    r"\b(?:it|test|describe)(?:\.describe)?\.(?:skip|only|todo)\b"
+    r"|\bx(?:it|describe|test)\("
+    r"|@ts-(?:ignore|nocheck)"
+    r"|eslint-disable"
+    r"|catch\s*(?:\([^)]*\))?\s*\{\s*\}"
+)
+SCANS = ("placeholders", "secrets", "shortcuts")
 
 
 @dataclass(frozen=True)
@@ -84,12 +93,29 @@ def scan(added: list[AddedLine]) -> dict[str, list[str]]:
         for kind, pattern in SECRETS.items():
             if pattern.search(line.text):
                 found["secrets"].append(f"{line.path}: looks like a {kind}")
+        if SHORTCUTS.search(line.text):
+            found["shortcuts"].append(f"{line.path}: {line.text.strip()[:160]}")
     return found
 
 
-def run_gate(tools: RepoTools, workspace: Workspace, base_sha: str) -> GateResult:
+def deleted_paths(diff: str) -> list[str]:
+    """The files a unified diff deletes."""
+    deleted, old = [], ""
+    for line in diff.splitlines():
+        if line.startswith("--- "):
+            old = line.removeprefix("--- ").removeprefix("a/")
+        elif line == "+++ /dev/null" and old != "/dev/null":
+            deleted.append(old)
+    return deleted
+
+
+def run_gate(
+    tools: RepoTools, workspace: Workspace, base_sha: str, planned_deletions: set[str]
+) -> GateResult:
     """Every check and scan on the branch since base_sha (the planned commit), counting
-    work not committed yet: the fixer's finish runs this before its commit."""
+    work not committed yet: the fixer's finish runs this before its commit.
+    planned_deletions: files the plan deletes; deleting any other test fails the gate
+    (deleting a failing test is not fixing it)."""
     check_failures = tools.run_checks(build=True)
     names = [*CHECKS, *([BUILD_CHECK[0]] if tools.has_build_script() else [])]
     passed = {
@@ -105,4 +131,15 @@ def run_gate(tools: RepoTools, workspace: Workspace, base_sha: str) -> GateResul
         passed[name] = not findings
         if findings:
             failures.append(f"{name} found in added lines:\n" + "\n".join(findings))
+    deleted = [
+        path
+        for path in deleted_paths(diff)
+        if TEST_FILE.search(path) and path not in planned_deletions
+    ]
+    passed["deleted tests"] = not deleted
+    if deleted:
+        failures.append(
+            "tests deleted that the plan doesn't delete (fix the code or the test instead):\n"
+            + "\n".join(deleted)
+        )
     return GateResult(passed=passed, failures=failures, notes=tuple(quality.notes))
