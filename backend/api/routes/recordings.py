@@ -42,7 +42,9 @@ def recording(
         storage = r2_from_settings(settings)
         if not storage.exists(key):
             raise HTTPException(status.HTTP_404_NOT_FOUND, "No such recording")
-        url = storage.presigned_get(key, seconds=LINK_SECONDS, content_type=VIDEO_TYPE, filename=name)
+        url = storage.presigned_get(
+            key, seconds=LINK_SECONDS, content_type=VIDEO_TYPE, filename=name
+        )
     except (NotConfiguredError, ClientError, BotoCoreError) as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No such recording") from exc
     # The link expires: never cache the redirect itself

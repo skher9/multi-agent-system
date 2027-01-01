@@ -336,3 +336,47 @@ def test_clearing_forgets_reads(monkeypatch: pytest.MonkeyPatch, tmp_path: Path)
     # The 2nd read came while the 1st was still shown; the 3rd after it was cleared
     assert "unchanged since you read it" in results[1]
     assert "const a = 1;" in results[2]
+
+
+def test_idle_count_resets_after_a_tool_call() -> None:
+    """Three cut-off replies spread over a turn don't end it: only ones in a row count."""
+    read = reply(call("read_file", {"path": "a"}))
+    talk = reply(content="thinking...")
+    script = Script(talk, read, talk, read, talk, reply(call("finish", {"summary": "done"})))
+    assert script.run().summary == "done"
+
+
+def stuck_script(*calls: tuple[str, dict[str, Any]]) -> Script:
+    replies = [reply(call(name, args, f"c{i}")) for i, (name, args) in enumerate(calls)]
+    return Script(*replies, reply(call("finish", {"summary": "done"})))
+
+
+def test_the_stuck_detector_switches_to_the_strong_model() -> None:
+    script = stuck_script(*[("read_file", {"path": "a"})] * 3)
+    script.run()
+    assert len(script.tool_calls) == 2  # the third identical call is refused
+    assert script.sent[3]["model"] == "deepseek/deepseek-v4-pro"
+    assert "exact call" in script.sent[3]["messages"][-1]["content"]
+
+
+def test_alternating_calls_are_caught() -> None:
+    a, b = ("read_file", {"path": "a"}), ("search", {"query": "x"})
+    script = stuck_script(a, b, a, b, a)
+    script.run()
+    assert [n for n, _ in script.tool_calls] == ["read_file", "search", "read_file", "search"]
+
+
+def test_repeats_are_caught_across_commands() -> None:
+    """Running the tests again and again with nothing changed is stuck."""
+    script = stuck_script(*[("run_tests", {})] * 3)
+    script.run()
+    assert len(script.tool_calls) == 2
+
+
+def test_rerunning_tests_after_an_edit_is_not_stuck() -> None:
+    tests, edit = ("run_tests", {}), ("edit_file", {"path": "a", "old_text": "x", "new_text": "y"})
+    edit2 = ("edit_file", {"path": "a", "old_text": "y", "new_text": "z"})
+    script = stuck_script(tests, edit, tests, edit2, tests)
+    script.run()
+    assert len(script.tool_calls) == 5
+    assert all("v4-pro" not in sent["model"] for sent in script.sent)  # never switched up

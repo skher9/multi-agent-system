@@ -58,9 +58,7 @@ class R2Storage:
             raise
         return True
 
-    def presigned_get(
-        self, key: str, *, seconds: int, content_type: str, filename: str
-    ) -> str:
+    def presigned_get(self, key: str, *, seconds: int, content_type: str, filename: str) -> str:
         """A link that downloads the file straight from R2 for `seconds`, with these
         headers on the response. R2 answers Range requests itself."""
         return self._s3.generate_presigned_url(

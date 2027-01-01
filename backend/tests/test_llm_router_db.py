@@ -5,6 +5,7 @@ Skipped when DATABASE_URL_TEST isn't set (for example in CI).
 
 import uuid
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from decimal import Decimal
 
 import pytest
@@ -115,3 +116,36 @@ def test_story_spend_is_zero_before_any_call(
 ) -> None:
     _, run_id = make_run(None)
     assert db_story_spend(factory)(run_id) == Decimal("0")
+
+
+def test_estimated_attempts_are_saved_as_such(
+    factory: sessionmaker[Session], make_run: MakeRun
+) -> None:
+    _, run_id = make_run(None)
+    db_recorder(factory)(replace(call(run_id, "1.5"), estimated=True))
+    with factory() as session:
+        row = session.scalars(select(LlmCall).where(LlmCall.agent_run_id == run_id)).one()
+    assert row.estimated and row.cost_inr == Decimal("1.5")
+
+
+def test_reconcile_flags_spend_we_did_not_record(
+    factory: sessionmaker[Session], make_run: MakeRun
+) -> None:
+    import httpx2
+
+    from llm_router.reconcile import reconcile
+    from services.openrouter import OpenRouterClient
+
+    _, run_id = make_run(None)
+    db_recorder(factory)(call(run_id, "96.5"))  # $1 at ₹96.5
+
+    def client(daily: float) -> OpenRouterClient:
+        body = {"data": {"usage_daily": daily, "limit": 20}}
+        return OpenRouterClient(
+            "k", transport=httpx2.MockTransport(lambda _: httpx2.Response(200, json=body))
+        )
+
+    ours = reconcile(client(0), factory, Decimal("96.5")).recorded_usd
+    assert ours >= Decimal("1")  # ours, plus whatever else the test branch has today
+    assert not reconcile(client(float(ours)), factory, Decimal("96.5")).unaccounted
+    assert reconcile(client(float(ours * 2 + 1)), factory, Decimal("96.5")).unaccounted
