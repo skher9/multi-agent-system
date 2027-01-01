@@ -31,9 +31,18 @@ AGENT_BUDGETS_INR: dict[str, Decimal] = {
     # a 320-line change cost ₹16; a review cut off by its cap fails the whole run.
     "reviewer": Decimal("8"),
     "grader": Decimal("40"),  # a strong outside model: about ₹10 a PR, with room
+    # QA is the longest loop (write, run, fix browser tests). It added about ₹6 a ticket on
+    # the benchmark (₹7.71 with QA, ₹1.37 without); a runaway turn must not eat the rest.
+    "qa": Decimal("12"),
 }
 # A turn on the strong model (routing) costs more per token: its cap is this much higher
 STRONG_BUDGET_MULTIPLIER = Decimal("3")
+# Kept back from every other role so the review, the last check before a human, can always
+# run: a review of a 320-line change cost ₹16 on the benchmark. The router uses the larger
+# of this and its estimate of one review call.
+REVIEWER_RESERVE_INR = Decimal("16")
+# Roles the reserve doesn't apply to: the reviewer itself, and the grader (after the PR)
+RESERVE_EXEMPT = frozenset({"reviewer", "grader"})
 
 
 class BudgetExceededError(Exception):

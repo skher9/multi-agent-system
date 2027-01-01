@@ -37,6 +37,8 @@ class AgentRun(IdMixin, TimestampMixin, Base):
 
 class LlmCall(IdMixin, TimestampMixin, Base):
     __tablename__ = "llm_calls"
+    # The daily budget sums the last 24 hours before every model call
+    __table_args__ = (Index("ix_llm_calls_created_at", "created_at"),)
 
     agent_run_id: Mapped[int] = mapped_column(
         BigInteger, ForeignKey("agent_runs.id", ondelete="CASCADE"), index=True
@@ -51,6 +53,9 @@ class LlmCall(IdMixin, TimestampMixin, Base):
     # Numeric(12, 4) holds up to ₹99,999,999.9999 exactly.
     cost_inr: Mapped[Decimal] = mapped_column(Numeric(12, 4))
     latency_ms: Mapped[int]
+    # True: an attempt OpenRouter may have billed without a cost (a timeout, a failure
+    # mid-generation); cost_inr is the router's pessimistic estimate
+    estimated: Mapped[bool] = mapped_column(default=False, server_default="false")
 
 
 class EventKind(StrEnum):

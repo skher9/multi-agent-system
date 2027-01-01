@@ -1,10 +1,11 @@
 """complete(): the single doorway every agent uses to call a model.
 
-It refuses calls once the story's budget is used, picks the model for the role,
-retries failures that are worth retrying, times the call, converts OpenRouter's
-USD cost to ₹, and records one llm_calls row.
+It refuses a call that could take the story past its budget, picks the model for the
+role, retries failures that are worth retrying, times the call, converts OpenRouter's USD
+cost to ₹, and records one llm_calls row per attempt OpenRouter may bill.
 """
 
+import json
 import logging
 import time
 from collections.abc import Callable
@@ -14,6 +15,8 @@ from typing import Any
 
 from llm_router.budget import (
     AGENT_BUDGETS_INR,
+    RESERVE_EXEMPT,
+    REVIEWER_RESERVE_INR,
     STRONG_BUDGET_MULTIPLIER,
     AgentBudgetExceededError,
     AgentSpendLookup,
@@ -22,7 +25,15 @@ from llm_router.budget import (
     DailySpendLookup,
     SpendLookup,
 )
-from llm_router.models import FIXED_MODEL, REASONING_EFFORT, Role, model_for
+from llm_router.models import (
+    FIXED_MODEL,
+    PRICES_USD_PER_M,
+    REASONING_EFFORT,
+    STRONG_MODEL,
+    UNKNOWN_PRICE_USD_PER_M,
+    Role,
+    model_for,
+)
 from services.openrouter import ChatResponse, OpenRouterClient, OpenRouterError
 
 logger = logging.getLogger(__name__)
@@ -30,6 +41,18 @@ logger = logging.getLogger(__name__)
 # Waits before each retry. About 40s in total: enough to ride out a provider blip
 # (seen live: OpenRouter 502 "upstream error" for a few seconds) without hanging a run.
 RETRY_WAITS_SECONDS = (1, 2, 5, 10, 20)
+# A timeout is a billed attempt that took CHAT_TIMEOUT_SECONDS (5 min): retry at most two,
+# and give up on any call still failing after this long in all.
+MAX_TIMEOUT_RETRIES = 2
+MAX_CALL_SECONDS = 16 * 60
+
+# Estimates, used before a call and for an attempt billed without a cost: pessimistic on
+# purpose. Prompts average ~4 characters a token; 3 errs high.
+CHARS_PER_TOKEN = 3
+DEFAULT_OUTPUT_TOKENS = 8000  # a call that sets no max_tokens
+# One review call, for the reviewer's reserve: its prompt (diff, files, rubric) and
+# agents/reviewer.py's MAX_OUTPUT_TOKENS, on the strong model every review uses.
+REVIEW_CALL_TOKENS = (60_000, 12_000)
 
 # llm_calls.cost_inr is Numeric(12, 4)
 PAISA_PRECISION = Decimal("0.0001")
@@ -46,6 +69,9 @@ class CallRecord:
     output_tokens: int
     cost_inr: Decimal
     latency_ms: int
+    # True: an attempt OpenRouter may have billed without reporting a cost (it timed out,
+    # or failed mid-generation); cost_inr is then our pessimistic estimate
+    estimated: bool = False
 
 
 Recorder = Callable[[CallRecord], None]
@@ -80,6 +106,15 @@ class LlmRouter:
         self._model_override = model_override
         self._routing = routing  # False: ignore routing's strong model (benchmark baseline)
 
+    def estimate_inr(self, model: str, input_tokens: int, output_tokens: int) -> Decimal:
+        """What a call could cost at most, in ₹, from the listed prices."""
+        prompt, completion = PRICES_USD_PER_M.get(model, UNKNOWN_PRICE_USD_PER_M)
+        usd = (prompt * input_tokens + completion * output_tokens) / 1_000_000
+        return (usd * self._usd_to_inr).quantize(PAISA_PRECISION, rounding=ROUND_HALF_UP)
+
+    def review_reserve_inr(self) -> Decimal:
+        return max(REVIEWER_RESERVE_INR, self.estimate_inr(STRONG_MODEL, *REVIEW_CALL_TOKENS))
+
     def complete(
         self,
         *,
@@ -92,29 +127,21 @@ class LlmRouter:
         response_format: dict[str, Any] | None = None,
         max_tokens: int | None = None,
     ) -> ChatResponse:
-        # Checked before each call, so the call that crosses the budget finishes
-        # and the next one is refused.
-        if self._daily_spend is not None and self._daily_budget_inr is not None:
-            today = self._daily_spend()
-            if today >= self._daily_budget_inr:
-                raise DailyBudgetExceededError(today, self._daily_budget_inr)
-        spent = self._story_spend(agent_run_id)
-        if spent >= self._story_budget_inr:
-            raise BudgetExceededError(spent, self._story_budget_inr)
         strong = strong and self._routing
         cap = AGENT_BUDGETS_INR.get(str(role))
         if cap is not None and strong:
             cap *= STRONG_BUDGET_MULTIPLIER
-        if self._agent_spend is not None and cap is not None and not escalate:
-            mine = self._agent_spend(agent_run_id)
-            if mine >= cap:
-                raise AgentBudgetExceededError(str(role), mine, cap)
-
         model = model_for(role, escalate=escalate, strong=strong)
         if self._model_override and not escalate and not strong and role not in FIXED_MODEL:
             model = self._model_override
-        attempt = 0
+        input_tokens = len(json.dumps([messages, tools or []])) // CHARS_PER_TOKEN
+        output_tokens = max_tokens or DEFAULT_OUTPUT_TOKENS
+        estimate = self.estimate_inr(model, input_tokens, output_tokens)
+        first_try = time.monotonic()
+        attempt = timeouts = 0
         while True:
+            # Before every attempt, retries too: a billed failure counts against the budget
+            self._check_budgets(str(role), agent_run_id, estimate, None if escalate else cap)
             started = time.perf_counter()
             try:
                 response = self._client.chat(
@@ -128,7 +155,26 @@ class LlmRouter:
                 )
                 break
             except OpenRouterError as exc:
-                if not exc.retryable or attempt == len(RETRY_WAITS_SECONDS):
+                if exc.billed:
+                    self._record(
+                        CallRecord(
+                            agent_run_id=agent_run_id,
+                            model=model,
+                            input_tokens=input_tokens,
+                            cached_tokens=0,
+                            output_tokens=output_tokens,
+                            cost_inr=estimate,
+                            latency_ms=round((time.perf_counter() - started) * 1000),
+                            estimated=True,
+                        )
+                    )
+                timeouts += exc.status_code == 408
+                if (
+                    not exc.retryable
+                    or attempt == len(RETRY_WAITS_SECONDS)
+                    or timeouts > MAX_TIMEOUT_RETRIES
+                    or time.monotonic() - first_try > MAX_CALL_SECONDS
+                ):
                     raise
                 wait = RETRY_WAITS_SECONDS[attempt]
                 logger.warning("%s; retrying %s in %ss", exc, model, wait)
@@ -151,3 +197,23 @@ class LlmRouter:
             )
         )
         return response
+
+    def _check_budgets(
+        self, role: str, agent_run_id: int, estimate: Decimal, cap: Decimal | None
+    ) -> None:
+        """Refuse a call that could take spend past a budget: checked with the call's
+        estimate, so a call can't start on the last paisa and overshoot by its whole cost.
+        Concurrent calls can still overshoot by about one call each; that stays small with
+        today's setup (one worker replica, two runs at a time, no model calls in the API)."""
+        if self._daily_spend is not None and self._daily_budget_inr is not None:
+            today = self._daily_spend()
+            if today + estimate > self._daily_budget_inr:
+                raise DailyBudgetExceededError(today, self._daily_budget_inr)
+        spent = self._story_spend(agent_run_id)
+        reserve = Decimal(0) if role in RESERVE_EXEMPT else self.review_reserve_inr()
+        if spent + estimate > self._story_budget_inr - reserve:
+            raise BudgetExceededError(spent, self._story_budget_inr)
+        if self._agent_spend is not None and cap is not None:
+            mine = self._agent_spend(agent_run_id)
+            if mine >= cap:
+                raise AgentBudgetExceededError(role, mine, cap)

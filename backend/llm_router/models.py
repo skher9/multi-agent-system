@@ -5,6 +5,7 @@ Docs rule: a new model must pass the eval set before it goes in here.
 IDs and prices checked live on OpenRouter on 2026-11-06.
 """
 
+from decimal import Decimal
 from enum import StrEnum
 
 
@@ -72,3 +73,15 @@ def model_for(role: Role, *, escalate: bool = False, strong: bool = False) -> st
     if escalate:
         return ESCALATION_MODEL
     return STRONG_MODEL if strong else MODELS[role]
+
+
+# USD per 1M tokens (input, output), listed on OpenRouter on 2027-01-01. Used only to
+# estimate a call before it is made, and to cost an attempt OpenRouter may have billed
+# without telling us (a timeout). Real costs come from OpenRouter's usage.cost.
+PRICES_USD_PER_M: dict[str, tuple[Decimal, Decimal]] = {
+    "deepseek/deepseek-v4.1-flash": (Decimal("0.05"), Decimal("0.24")),
+    "deepseek/deepseek-v4-pro": (Decimal("1.3"), Decimal("2.6")),
+    "anthropic/claude-opus-5.5": (Decimal("4"), Decimal("20")),
+}
+# A model missing above is priced as the dearest one: an estimate errs high, never low
+UNKNOWN_PRICE_USD_PER_M = max(PRICES_USD_PER_M.values())

@@ -48,7 +48,7 @@ def test_ping_hits_key_endpoint_and_raises_on_bad_key() -> None:
 
 def test_chat_is_the_only_method_that_spends_credits() -> None:
     public = {name for name in dir(OpenRouterClient) if not name.startswith("_")}
-    assert public == {"chat", "list_models", "ping", "close"}
+    assert public == {"chat", "list_models", "ping", "key_usage", "close"}
 
 
 def chat_reply(**overrides: Any) -> dict[str, Any]:
@@ -160,3 +160,42 @@ def test_timeout_becomes_retryable_error() -> None:
         make_client(handler).chat("m", [])
     assert exc_info.value.status_code == 408
     assert exc_info.value.retryable
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"model": "m", "usage": {"cost": 0.1}},  # no choices
+        {"model": "m", "choices": [], "usage": {"cost": 0.1}},
+        {"model": "m", "choices": ["x"], "usage": {"cost": 0.1}},
+        {"model": "m", "choices": [{"finish_reason": "stop"}], "usage": {"cost": 0.1}},
+        {
+            "model": "m",
+            "choices": [{"finish_reason": "stop", "message": {}}],
+            "usage": {"cost": "lots", "prompt_tokens": 1, "completion_tokens": 1},
+        },
+    ],
+)
+def test_parse_chat_bad_shapes_are_openrouter_errors(body: dict[str, object]) -> None:
+    """Never a KeyError: the router retries and records an OpenRouterError."""
+    with pytest.raises(OpenRouterError) as exc_info:
+        make_client(lambda _: httpx2.Response(200, json=body)).chat("m", [])
+    assert exc_info.value.status_code == 502 and exc_info.value.billed
+
+
+def test_billed_marks_only_failures_after_generation_started() -> None:
+    def timeout(request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ReadTimeout("slow", request=request)
+
+    with pytest.raises(OpenRouterError) as timed_out:
+        make_client(timeout).chat("m", [])
+    assert timed_out.value.billed
+    with pytest.raises(OpenRouterError) as busy:
+        make_client(lambda _: httpx2.Response(429, json={"error": {"message": "x"}})).chat("m", [])
+    assert not busy.value.billed
+
+
+def test_key_usage_reads_daily_spend_and_limit() -> None:
+    data = {"data": {"usage_daily": 0.42, "limit": 20}}
+    usage = make_client(lambda _: httpx2.Response(200, json=data)).key_usage()
+    assert (usage.daily_usd, usage.limit_usd) == (Decimal("0.42"), Decimal("20"))
