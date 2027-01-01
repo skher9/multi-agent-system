@@ -286,56 +286,65 @@ def test_unbilled_errors_are_not_recorded() -> None:
     assert [r.estimated for r in records] == [False]
 
 
+def run_sequence(sequence: list[str], spent_inr: int) -> tuple[int, int, bool]:
+    """One reviewer call against a scripted failure sequence.
+    -> (billed attempts, estimated rows, every attempt started within budget)."""
+    spent = Decimal(spent_inr)
+    billed = 0
+    started_within = True
+    budget = Decimal("50")
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        nonlocal billed, started_within
+        started_within &= spent + estimate <= budget
+        kind = sequence.pop(0) if sequence else "ok"
+        if kind == "ok":
+            return httpx2.Response(200, json=reply())
+        if kind == "408":
+            billed += 1
+            raise httpx2.ReadTimeout("slow", request=request)
+        if kind == "in_body":
+            billed += 1
+            return httpx2.Response(200, json={"error": {"code": 502, "message": "died"}})
+        code = int(kind)
+        return httpx2.Response(code, json={"error": {"code": code, "message": "no"}})
+
+    records: list[CallRecord] = []
+
+    def record(call: CallRecord) -> None:
+        nonlocal spent
+        records.append(call)
+        spent += call.cost_inr
+
+    router = LlmRouter(
+        OpenRouterClient("fake-key", transport=httpx2.MockTransport(handler)),
+        record,
+        Decimal("96.5"),
+        story_spend=lambda _run_id: spent,
+        story_budget_inr=budget,
+        sleep=lambda _s: None,
+    )
+    estimate = router.estimate_inr("deepseek/deepseek-v4.1-flash", 2, 4000)
+    try:
+        router.complete(role=Role.REVIEWER, messages=[], agent_run_id=1, max_tokens=4000)
+    except (OpenRouterError, BudgetExceededError):
+        pass
+    return billed, sum(r.estimated for r in records), started_within
+
+
 def test_router_records_every_billed_attempt() -> None:
     """Random failure sequences: every attempt that may be billed is recorded, and no
     attempt starts once recorded spend plus its estimate passes the budget (seeded, so a
     failure reproduces)."""
     import random
 
-    rng = random.Random(25)
+    rng = random.Random(25)  # noqa: S311  (test data, not security)
     kinds = ["ok", "408", "in_body", "502", "429", "400"]
     for _ in range(300):
         sequence = [rng.choice(kinds) for _ in range(8)]
-        spent = [Decimal(rng.randint(0, 50))]
-        billed = 0
-        attempts: list[Decimal] = []
-
-        def handler(request: httpx2.Request, sequence: list[str] = sequence) -> httpx2.Response:
-            nonlocal billed
-            attempts.append(spent[0])
-            kind = sequence.pop(0) if sequence else "ok"
-            if kind == "ok":
-                return httpx2.Response(200, json=reply())
-            if kind == "408":
-                billed += 1
-                raise httpx2.ReadTimeout("slow", request=request)
-            if kind == "in_body":
-                billed += 1
-                return httpx2.Response(200, json={"error": {"code": 502, "message": "died"}})
-            code = int(kind)
-            return httpx2.Response(code, json={"error": {"code": code, "message": "no"}})
-
-        records: list[CallRecord] = []
-
-        def record(call: CallRecord) -> None:
-            records.append(call)
-            spent[0] += call.cost_inr
-
-        router = LlmRouter(
-            OpenRouterClient("fake-key", transport=httpx2.MockTransport(handler)),
-            record,
-            Decimal("96.5"),
-            story_spend=lambda _run_id: spent[0],
-            story_budget_inr=Decimal("50"),
-            sleep=lambda _s: None,
-        )
-        estimate = router.estimate_inr("deepseek/deepseek-v4.1-flash", 2, 4000)
-        try:
-            router.complete(role=Role.REVIEWER, messages=[], agent_run_id=1, max_tokens=4000)
-        except (OpenRouterError, BudgetExceededError):
-            pass
-        assert sum(r.estimated for r in records) == billed
-        assert all(before + estimate <= Decimal("50") for before in attempts)
+        billed, estimated, within = run_sequence(sequence, rng.randint(0, 50))
+        assert billed == estimated
+        assert within
 
 
 def test_qa_has_a_per_turn_cap() -> None:
