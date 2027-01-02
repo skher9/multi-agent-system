@@ -30,11 +30,13 @@ approve, revise (with feedback: the planner plans again) or reject. Pausing need
 checkpointer, since the answer arrives in a later run that resumes from it.
 """
 
+import logging
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from dataclasses import asdict, dataclass
 from typing import Any, Literal, NotRequired, TypedDict
 
+import httpx2
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
@@ -51,6 +53,8 @@ from llm_router.router import LlmRouter
 from orchestrator.decisions import PlanDecision
 from orchestrator.handback import pr_body, pr_comment, pr_risks, pr_title, problem_comment
 from services.jira import JiraClient, JiraTicket
+
+logger = logging.getLogger(__name__)
 
 # A node returns only the keys it changes; LangGraph merges them into RunState.
 Update = dict[str, Any]
@@ -252,7 +256,10 @@ def create_subtasks(state: RunState, runtime: Runtime[RunContext]) -> Update:
         )
         keys.append(key)
     for stale in existing.values():
-        jira.relabel(stale, SUBTASK_LABEL, STALE_LABEL)
+        try:
+            jira.relabel(stale, SUBTASK_LABEL, STALE_LABEL)
+        except httpx2.HTTPError:  # a label is tidying, not the work: never stop the run
+            logger.warning("couldn't mark %s stale", stale, exc_info=True)
     return {"subtask_keys": keys}
 
 
@@ -370,8 +377,9 @@ def review(state: RunState, runtime: Runtime[RunContext]) -> Update:
 
 # What the reviewer is told about a fix round's checks, so round 2 knows what ran
 FIX_CHECKS_NOTE = (
-    "After the fixes, lint, typecheck, unit tests, the build and the placeholder and "
-    "secret scans ran again and passed. The browser tests did not run again."
+    "After the fixes, lint, typecheck, unit tests, the build (when the repo has a build "
+    "script) and the placeholder and secret scans ran again and passed. The browser "
+    "tests did not run again."
 )
 
 

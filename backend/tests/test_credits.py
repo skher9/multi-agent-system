@@ -263,6 +263,38 @@ def test_no_runs_left_writes_no_ticket(
     assert refused.status_code == 403 and FakeJira.made == [] and queue == []
 
 
+def test_a_take_waiting_on_the_lock_sees_the_run_taken_before_it(
+    factory: sessionmaker[Session],  # noqa: F811
+) -> None:
+    """Two clicks at once with one run left: the second waits on the first's lock, then
+    counts what the first committed (not a copy of the row read before the lock)."""
+    import time
+
+    from db.models import User as UserRow
+    from orchestrator.credits import _take, take_run
+
+    email = f"race-{uuid.uuid4().hex}@example.com"
+    with factory.begin() as session:
+        row = UserRow(email=email, email_key=email, runs_used=1)
+        session.add(row)
+        session.flush()
+        user_id = row.id
+    try:
+        first = factory()
+        first.begin()
+        assert _take(first, user_id, 2)  # the last run, not committed yet
+        with ThreadPoolExecutor(1) as pool:
+            second = pool.submit(take_run, factory, user_id, 2)
+            time.sleep(1)
+            assert not second.done()  # waiting on the first's lock
+            first.commit()
+            assert second.result(timeout=30) is False
+        first.close()
+    finally:
+        with factory.begin() as session:
+            session.execute(delete(UserRow).where(UserRow.id == user_id))
+
+
 def test_one_inbox_shares_its_free_runs_across_aliases(
     queue: list[str],
     factory: sessionmaker[Session],  # noqa: F811
@@ -323,12 +355,14 @@ def test_visitor_spend_counts_other_users_and_visitor_tickets_only(
     from api.routes.runs import visitor_spend_today
     from db.models import AgentRun, Feature, LlmCall, Project, ProjectKind, Task
     from db.models import User as UserRow
+    from llm_router.budget import db_visitor_spend
 
     settings = get_settings()
     owner_email = f"owner-{uuid.uuid4().hex}@example.com"
     monkeypatch.setattr(settings, "agent_owner_email", owner_email)
     before = visitor_spend_today(factory, settings)
     emails = [owner_email, f"visitor-{uuid.uuid4().hex}@example.com"]
+    run_ids: list[int] = []
     try:
         with factory.begin() as session:
             for email, cost in zip(emails, ("7", "3"), strict=True):
@@ -347,6 +381,7 @@ def test_visitor_spend_counts_other_users_and_visitor_tickets_only(
                 run = AgentRun(task_id=task.id, role="developer", model="m", status="t")
                 session.add(run)
                 session.flush()
+                run_ids.append(run.id)
                 session.add(
                     LlmCall(
                         agent_run_id=run.id,
@@ -358,6 +393,9 @@ def test_visitor_spend_counts_other_users_and_visitor_tickets_only(
                     )
                 )
         assert visitor_spend_today(factory, settings) == before + 3
+        # The router's lookup: nothing for the owner's story, the total for a visitor's
+        lookup = db_visitor_spend(factory, owner_email)
+        assert lookup(run_ids[0]) is None and lookup(run_ids[1]) == before + 3
     finally:
         with factory.begin() as session:
             for email in emails:

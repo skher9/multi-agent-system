@@ -36,8 +36,7 @@ def unlimited(email: str, owner_email: str | None) -> bool:
 
 def runs_left(factory: sessionmaker[Session], user_id: int, free_runs: int) -> int:
     with factory() as session:
-        user = session.get_one(User, user_id)
-        used = session.scalar(select(func.sum(User.runs_used)).where(_same_inbox(user)))
+        used = session.scalar(select(func.sum(User.runs_used)).where(_same_inbox(session, user_id)))
     return max(free_runs - (used or 0), 0)
 
 
@@ -108,18 +107,21 @@ def refund_job(factory: sessionmaker[Session], task_id: str) -> bool:
 
 
 def _take(session: Session, user_id: int, free_runs: int) -> bool:
-    user = session.get_one(User, user_id)
-    rows = session.scalars(
-        select(User).where(_same_inbox(user)).order_by(User.id).with_for_update()
-    ).all()
-    if sum(row.runs_used for row in rows) >= free_runs:
+    inbox = _same_inbox(session, user_id)
+    # Lock the inbox's rows, then count in SQL: a count read after the lock sees the
+    # runs a concurrent take committed (an ORM row loaded before the lock wouldn't)
+    session.execute(select(User.id).where(inbox).order_by(User.id).with_for_update())
+    used = session.scalar(select(func.coalesce(func.sum(User.runs_used), 0)).where(inbox))
+    if (used or 0) >= free_runs:
         return False
     session.execute(update(User).where(User.id == user_id).values(runs_used=User.runs_used + 1))
     return True
 
 
-def _same_inbox(user: User) -> ColumnElement[bool]:
-    return User.email_key == user.email_key if user.email_key else User.id == user.id
+def _same_inbox(session: Session, user_id: int) -> ColumnElement[bool]:
+    """The user's row and every alias of the same inbox (email_key)."""
+    key = session.scalar(select(User.email_key).where(User.id == user_id))
+    return User.email_key == key if key else User.id == user_id
 
 
 def _give_back(session: Session, user_id: int) -> None:

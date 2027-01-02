@@ -4,16 +4,18 @@
   A story is one feature, so every task under it (developer, reviewer, fixes) shares it.
 - Daily: all runs together stop once the last 24 hours cost the daily budget. Not shown
   to visitors; it keeps a public demo from running up the bill.
+- Visitors: runs that aren't the owner's stop once visitors' runs together cost their
+  share of the day (visitor_daily_budget_inr), so visitors can't use up the owner's too.
 """
 
 from collections.abc import Callable
 from datetime import timedelta
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import ColumnElement, and_, exists, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from db.models import AgentRun, LlmCall, SandboxUsage, Task
+from db.models import AgentRun, DemoRun, Feature, LlmCall, Project, SandboxUsage, Task, User
 
 # Given an agent run, return ₹ already spent on its whole story.
 SpendLookup = Callable[[int], Decimal]
@@ -21,6 +23,8 @@ SpendLookup = Callable[[int], Decimal]
 DailySpendLookup = Callable[[], Decimal]
 # ₹ spent by one agent run (one agent's turn).
 AgentSpendLookup = Callable[[int], Decimal]
+# Given an agent run: None if its story is the owner's, else ₹ visitors spent in 24 hours.
+VisitorSpendLookup = Callable[[int], Decimal | None]
 
 # Per-turn caps by role, from the base-1 benchmark: about twice what a good run spent
 AGENT_BUDGETS_INR: dict[str, Decimal] = {
@@ -65,6 +69,10 @@ class DailyBudgetExceededError(BudgetExceededError):
     def __init__(self, spent_inr: Decimal, budget_inr: Decimal) -> None:
         super().__init__(spent_inr, budget_inr)
         self.args = (f"daily budget used: ₹{spent_inr} of ₹{budget_inr} in 24 hours",)
+
+
+class VisitorBudgetExceededError(DailyBudgetExceededError):
+    """Visitors' runs used their share of the day's model budget."""
 
 
 class SandboxBudgetExceededError(DailyBudgetExceededError):
@@ -149,5 +157,52 @@ def db_agent_spend(session_factory: sessionmaker[Session]) -> AgentSpendLookup:
         )
         with session_factory() as session:
             return Decimal(session.scalar(total) or 0)
+
+    return spent
+
+
+def _a_visitors_story(owner_email: str | None) -> ColumnElement[bool]:
+    """True for a feature that isn't the owner's: another user's project, or a demo
+    ticket a visitor wrote (on the owner's demo project). Joins Feature and Project."""
+    owner = select(User.id).where(func.lower(User.email) == (owner_email or "").lower())
+    a_visitors_ticket = exists().where(
+        DemoRun.ticket == Feature.jira_key, DemoRun.user_id.not_in(owner)
+    )
+    return ~and_(Project.user_id.in_(owner), ~a_visitors_ticket)
+
+
+def visitor_spend_today(session_factory: sessionmaker[Session], owner_email: str | None) -> Decimal:
+    """Model spend in the last 24 hours on every story that isn't the owner's."""
+    total = (
+        select(func.coalesce(func.sum(LlmCall.cost_inr), 0))
+        .join(AgentRun, LlmCall.agent_run_id == AgentRun.id)
+        .join(Task, AgentRun.task_id == Task.id)
+        .join(Feature, Task.feature_id == Feature.id)
+        .join(Project, Feature.project_id == Project.id)
+        .where(
+            LlmCall.created_at >= func.now() - timedelta(hours=24),
+            _a_visitors_story(owner_email),
+        )
+    )
+    with session_factory() as session:
+        return Decimal(session.scalar(total) or 0)
+
+
+def db_visitor_spend(
+    session_factory: sessionmaker[Session], owner_email: str | None
+) -> VisitorSpendLookup:
+    def spent(agent_run_id: int) -> Decimal | None:
+        visitors = (
+            select(_a_visitors_story(owner_email))
+            .select_from(AgentRun)
+            .join(Task, AgentRun.task_id == Task.id)
+            .join(Feature, Task.feature_id == Feature.id)
+            .join(Project, Feature.project_id == Project.id)
+            .where(AgentRun.id == agent_run_id)
+        )
+        with session_factory() as session:
+            if not session.scalar(visitors):
+                return None
+        return visitor_spend_today(session_factory, owner_email)
 
     return spent

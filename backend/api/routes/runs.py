@@ -14,7 +14,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from pydantic import AfterValidator, BaseModel, StringConstraints
-from sqlalchemy import and_, exists, func, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from api.auth import CurrentUser, User, current_user, is_owner
@@ -22,8 +22,8 @@ from api.config import Settings, get_settings
 from api.db import SessionFactory, session_factory
 from api.ratelimit import rate_limit
 from api.routes.jobs import JobStarted
-from db.models import AgentRun, DemoRun, EventKind, Feature, LlmCall, Project, RunEvent, Task
-from db.models import User as UserRow
+from db.models import AgentRun, EventKind, Feature, LlmCall, Project, RunEvent, Task
+from llm_router import budget
 from orchestrator.credits import NoRunsLeftError, queue_job, refund_job, runs_left
 from orchestrator.decisions import PlanDecision
 from orchestrator.projects import (
@@ -288,29 +288,8 @@ def _check_own_run(user: User, project_id: int, ticket: str) -> None:
 
 
 def visitor_spend_today(factory: sessionmaker[Session], settings: Settings) -> Decimal:
-    """Model spend in the last 24 hours on every run not the owner's: runs on other users'
-    projects, and demo tickets a visitor wrote."""
-    owner = select(UserRow.id).where(
-        func.lower(UserRow.email) == (settings.agent_owner_email or "").lower()
-    )
-    a_visitors_ticket = exists().where(
-        DemoRun.ticket == Feature.jira_key, DemoRun.user_id.not_in(owner)
-    )
-    with factory() as session:
-        return Decimal(
-            session.scalar(
-                select(func.coalesce(func.sum(LlmCall.cost_inr), 0))
-                .join(AgentRun, LlmCall.agent_run_id == AgentRun.id)
-                .join(Task, AgentRun.task_id == Task.id)
-                .join(Feature, Task.feature_id == Feature.id)
-                .join(Project, Feature.project_id == Project.id)
-                .where(
-                    LlmCall.created_at >= func.now() - timedelta(hours=24),
-                    ~and_(Project.user_id.in_(owner), ~a_visitors_ticket),
-                )
-            )
-            or 0
-        )
+    """Model spend in the last 24 hours on every run not the owner's (llm_router.budget)."""
+    return budget.visitor_spend_today(factory, settings.agent_owner_email)
 
 
 def _spent_today(session: Session, user_id: int) -> Decimal:

@@ -13,6 +13,7 @@ from llm_router.budget import (
     AgentBudgetExceededError,
     BudgetExceededError,
     DailyBudgetExceededError,
+    VisitorBudgetExceededError,
 )
 from llm_router.models import Role
 from llm_router.router import CallRecord, LlmRouter
@@ -139,6 +140,29 @@ def test_allows_calls_under_daily_budget() -> None:
     router, records = daily_router(Decimal("299"))
     router.complete(role=Role.DEVELOPER, messages=[], agent_run_id=1)
     assert len(records) == 1
+
+
+def test_a_visitors_run_stops_at_the_visitor_share_even_after_queueing() -> None:
+    """The API refuses new visitor runs past the cap; a run queued before it (or resumed)
+    stops here, at its next call, so visitors can't spend the owner's share [P2-6]."""
+    client = OpenRouterClient(
+        "fake-key", transport=httpx2.MockTransport(lambda _: httpx2.Response(200, json=reply()))
+    )
+    records: list[CallRecord] = []
+    router = LlmRouter(
+        client,
+        records.append,
+        Decimal("96.5"),
+        story_spend=lambda _run_id: Decimal("0"),
+        story_budget_inr=Decimal("50"),
+        visitor_spend=lambda run_id: None if run_id == 1 else Decimal("150"),  # 1: owner's
+        visitor_budget_inr=Decimal("150"),
+    )
+    with pytest.raises(VisitorBudgetExceededError):
+        router.complete(role=Role.DEVELOPER, messages=[], agent_run_id=2)
+    router.complete(role=Role.DEVELOPER, messages=[], agent_run_id=1)
+    assert len(records) == 1
+    assert issubclass(VisitorBudgetExceededError, DailyBudgetExceededError)  # budget_used
 
 
 def test_picks_model_by_role_and_sends_run_session() -> None:

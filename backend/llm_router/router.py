@@ -24,6 +24,8 @@ from llm_router.budget import (
     DailyBudgetExceededError,
     DailySpendLookup,
     SpendLookup,
+    VisitorBudgetExceededError,
+    VisitorSpendLookup,
 )
 from llm_router.models import (
     FIXED_MODEL,
@@ -89,6 +91,8 @@ class LlmRouter:
         daily_spend: DailySpendLookup | None = None,
         daily_budget_inr: Decimal | None = None,
         agent_spend: AgentSpendLookup | None = None,
+        visitor_spend: VisitorSpendLookup | None = None,
+        visitor_budget_inr: Decimal | None = None,
         model_override: str | None = None,
         routing: bool = True,
     ) -> None:
@@ -103,6 +107,8 @@ class LlmRouter:
         self._daily_spend = daily_spend
         self._daily_budget_inr = daily_budget_inr
         self._agent_spend = agent_spend
+        self._visitor_spend = visitor_spend
+        self._visitor_budget_inr = visitor_budget_inr
         self._model_override = model_override
         self._routing = routing  # False: ignore routing's strong model (benchmark baseline)
 
@@ -209,6 +215,10 @@ class LlmRouter:
             today = self._daily_spend()
             if today + estimate > self._daily_budget_inr:
                 raise DailyBudgetExceededError(today, self._daily_budget_inr)
+        if self._visitor_spend is not None and self._visitor_budget_inr is not None:
+            visitors = self._visitor_spend(agent_run_id)  # None: the owner's story
+            if visitors is not None and visitors + estimate > self._visitor_budget_inr:
+                raise VisitorBudgetExceededError(visitors, self._visitor_budget_inr)
         spent = self._story_spend(agent_run_id)
         reserve = Decimal(0) if role in RESERVE_EXEMPT else self.review_reserve_inr()
         if spent + estimate > self._story_budget_inr - reserve:

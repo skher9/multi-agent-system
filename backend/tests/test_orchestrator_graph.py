@@ -113,7 +113,7 @@ class Fakes:
                 return httpx2.Response(201, json={"key": f"KAN-{10 + len(self.subtasks)}"})
             if request.method == "PUT":
                 self.relabelled.append((request.url.path, json.loads(request.content)))
-                return httpx2.Response(204)
+                return httpx2.Response(204 if "KAN-52" not in request.url.path else 500)
             if request.method == "POST":
                 if self._fail_posts > 0:
                     self._fail_posts -= 1
@@ -292,14 +292,13 @@ def test_existing_subtasks_are_reused_not_duplicated() -> None:
 
 
 def test_subtasks_the_plan_dropped_are_marked_stale() -> None:
-    fakes = Fakes(READY, existing_subtasks=("[FE] Contact page", "[BE] Old idea"))
+    fakes = Fakes(READY, existing_subtasks=("[FE] Contact page", "[BE] Old idea", "[BE] Gone"))
     final = build_graph().invoke({"ticket_key": "KAN-4"}, context=fakes.context)
     assert final["subtask_keys"] == ["KAN-50"]
+    swap = {"update": {"labels": [{"remove": "mas-agent"}, {"add": "mas-agent-stale"}]}}
     assert fakes.relabelled == [
-        (
-            "/rest/api/3/issue/KAN-51",
-            {"update": {"labels": [{"remove": "mas-agent"}, {"add": "mas-agent-stale"}]}},
-        )
+        ("/rest/api/3/issue/KAN-51", swap),
+        ("/rest/api/3/issue/KAN-52", swap),  # failed (HTTP 500): logged, the run goes on
     ]
 
 

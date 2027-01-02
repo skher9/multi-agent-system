@@ -35,6 +35,7 @@ from llm_router.budget import (
     AgentBudgetExceededError,
     BudgetExceededError,
     DailyBudgetExceededError,
+    VisitorBudgetExceededError,
 )
 from llm_router.models import Role
 from llm_router.router import LlmRouter
@@ -617,6 +618,7 @@ RESUMABLE = {"failed", "interrupted", "timed_out", "running"}
 # Plain sentences for the run window about why a run ended early. Other errors show only
 # their type: their messages may hold details visitors shouldn't see.
 BUDGET_MESSAGES: dict[type[BudgetExceededError], str] = {
+    VisitorBudgetExceededError: "Today's runs for visitors are used up. Try again tomorrow.",
     DailyBudgetExceededError: "The demo has used today's model budget. Try again tomorrow.",
     AgentBudgetExceededError: "One agent used its whole budget for its turn, so the run stopped.",
     BudgetExceededError: "This ticket used its model budget, so the run stopped.",

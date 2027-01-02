@@ -10,7 +10,13 @@ from contextlib import contextmanager
 from api.config import Settings
 from api.health_checks import r2_from_settings
 from db.session import make_session_factory
-from llm_router.budget import DbSandboxMeter, db_agent_spend, db_daily_spend, db_story_spend
+from llm_router.budget import (
+    DbSandboxMeter,
+    db_agent_spend,
+    db_daily_spend,
+    db_story_spend,
+    db_visitor_spend,
+)
 from llm_router.recorder import db_recorder
 from llm_router.router import LlmRouter
 from orchestrator.checkpoints import postgres_checkpointer
@@ -133,6 +139,8 @@ def open_pipeline(
         daily_spend=db_daily_spend(factory),
         daily_budget_inr=settings.daily_budget_inr,
         agent_spend=db_agent_spend(factory),
+        visitor_spend=db_visitor_spend(factory, settings.agent_owner_email),
+        visitor_budget_inr=settings.visitor_daily_budget_inr,
     )
     try:
         with postgres_checkpointer(db_url) as checkpointer:
