@@ -311,6 +311,9 @@ class _E2eRuns:
         return digest.hexdigest()
 
 
+QA_CHECKS = ("lint", "typecheck")  # the repo checks that read QA's e2e files
+
+
 def _checked_finish(work: _Work, tools: RepoTools, e2e: _E2eRuns, root: Path) -> type[QaFinish]:
     """QaFinish plus the checks that need the repo: they run each time QA calls finish."""
 
@@ -327,6 +330,13 @@ def _checked_finish(work: _Work, tools: RepoTools, e2e: _E2eRuns, root: Path) ->
                 raise ValueError(
                     "remove test.skip, test.fixme, test.fail and .only from these files: "
                     f"every case must really run: {marked}"
+                )
+            # QA's tests land on the PR's branch after the gate ran: they must pass the
+            # checks that read them too, or the PR would fail lint that the gate passed
+            if failures := tools.run_checks(only=QA_CHECKS):
+                raise ValueError(
+                    "your browser tests must pass lint and typecheck too:\n"
+                    + "\n".join(f[-MAX_E2E_OUTPUT_CHARS:] for f in failures)
                 )
             exit_code, output, _fresh = e2e.run()
             if exit_code != 0 and not self.bugs:

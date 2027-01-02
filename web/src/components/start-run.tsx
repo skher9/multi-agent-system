@@ -5,14 +5,13 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 
 import { Button } from "@/components/button";
-import { useOwnProject, type OwnProjectState } from "@/components/own-project";
 import { CONTACT_EMAIL } from "@/components/legal";
 import { Card } from "@/components/ui/card";
 import { Chip } from "@/components/ui/chip";
 import { Field, FormError, INPUT } from "@/components/ui/field";
 import { api } from "@/lib/api/client";
 import type { components } from "@/lib/api/schema";
-import { useCredits } from "@/lib/runs/use-credits";
+import { type OwnProjectState, useCredits, useOwnProject } from "@/lib/account/account";
 import { runHref } from "@/lib/runs/use-runs";
 
 type Project = components["schemas"]["ProjectLinks"];

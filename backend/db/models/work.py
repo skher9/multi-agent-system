@@ -51,6 +51,10 @@ class Feature(IdMixin, TimestampMixin, Base):
     credit_user_id: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("users.id", ondelete="SET NULL")
     )
+    # Copies of the newest open_pr address and started box from run_events (record_event
+    # keeps them), so the board's 2-second poll reads them off the row
+    pr_url: Mapped[str | None] = mapped_column(Text)
+    last_node: Mapped[str | None] = mapped_column(String(64))
 
 
 class Task(IdMixin, TimestampMixin, Base):

@@ -28,6 +28,8 @@ from db.models import (
     User,
 )
 from llm_router.models import Role, model_for
+from orchestrator.credits import email_key
+from services import logs
 
 TITLE_MAX = 200  # features.title is String(200)
 # A live run heartbeats (runner.Lease) at every box and at most every 30 s while agents
@@ -45,7 +47,7 @@ def ensure_project(
     with factory.begin() as session:
         user = session.scalar(select(User).where(User.email == owner_email))
         if user is None:
-            user = User(email=owner_email)
+            user = User(email=owner_email, email_key=email_key(owner_email))
             session.add(user)
             session.flush()  # sends the insert so user.id exists
         project = session.scalar(
@@ -233,7 +235,8 @@ def agent_run(factory: sessionmaker[Session], feature_id: int, role: str) -> Ite
         session.flush()
         task_id, run_id = task.id, run.id
     try:
-        yield run_id
+        with logs.fields(agent_run_id=run_id, role=role):
+            yield run_id
     except BaseException:
         _finish(factory, task_id, run_id, "failed")
         raise
@@ -241,11 +244,16 @@ def agent_run(factory: sessionmaker[Session], feature_id: int, role: str) -> Ite
 
 
 def _finish(factory: sessionmaker[Session], task_id: int, run_id: int, status: str) -> None:
-    with factory.begin() as session:
-        run = session.get_one(AgentRun, run_id)
-        run.status = status
-        run.ended_at = datetime.now(UTC)
-        session.get_one(Task, task_id).status = status
+    """Mark the agent's turn ended. Never raises: the work itself is done, and a failed
+    bookkeeping write mustn't fail the node and make the agent redo (and repay) it."""
+    try:
+        with factory.begin() as session:
+            run = session.get_one(AgentRun, run_id)
+            run.status = status
+            run.ended_at = datetime.now(UTC)
+            session.get_one(Task, task_id).status = status
+    except SQLAlchemyError:
+        logger.warning("could not mark agent run %d %s", run_id, status, exc_info=True)
 
 
 def record_event(
@@ -258,13 +266,23 @@ def record_event(
 ) -> None:
     """Add one event to the feature's timeline. Never raises: the timeline is for
     watching a run, so losing an event must not stop the run itself."""
+    data = data or {}
+    copies: dict[str, Any] = {}
+    if kind == EventKind.NODE_STARTED:
+        copies["last_node"] = data.get("node")
+    if "pr_url" in data:
+        copies["pr_url"] = data["pr_url"]
     try:
         with factory.begin() as session:
             session.add(
-                RunEvent(
-                    feature_id=feature_id, agent_run_id=agent_run_id, kind=kind, data=data or {}
-                )
+                RunEvent(feature_id=feature_id, agent_run_id=agent_run_id, kind=kind, data=data)
             )
+            if copies:  # not a change to the story: its updated_at (the board's order) stays
+                session.execute(
+                    update(Feature)
+                    .where(Feature.id == feature_id)
+                    .values(**copies, updated_at=Feature.updated_at)
+                )
     except SQLAlchemyError:
         logger.warning("could not record a %s event (feature %d)", kind, feature_id, exc_info=True)
 

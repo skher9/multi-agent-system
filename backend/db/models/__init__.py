@@ -11,7 +11,7 @@ from db.models.projects import (
     RepoRule,
     User,
 )
-from db.models.runs import AgentRun, DemoRun, EventKind, LlmCall, RunEvent
+from db.models.runs import AgentRun, DemoRun, EventKind, LlmCall, RunEvent, SandboxUsage
 from db.models.work import Approval, ApprovalKind, Feature, Task
 
 __all__ = [
@@ -34,6 +34,7 @@ __all__ = [
     "Question",
     "RepoRule",
     "RunEvent",
+    "SandboxUsage",
     "Task",
     "User",
 ]

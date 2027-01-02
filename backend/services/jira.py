@@ -145,6 +145,16 @@ class JiraClient:
         response.raise_for_status()
         return {i["fields"]["summary"]: i["key"] for i in response.json().get("issues", [])}
 
+    def relabel(self, key: str, remove: str, add: str) -> None:
+        """Swap one label on an issue for another (e.g. mark a subtask out of date)."""
+        if not TICKET_KEY.fullmatch(key) or not all(LABEL.fullmatch(x) for x in (remove, add)):
+            raise ValueError(f"bad key or label: {key!r}, {remove!r}, {add!r}")
+        response = self._http.put(
+            f"/rest/api/3/issue/{key}",
+            json={"update": {"labels": [{"remove": remove}, {"add": add}]}},
+        )
+        response.raise_for_status()
+
     def project(self, key: str) -> JiraProject:
         """A project the token can see; TicketNotFoundError if it can't (or none exists)."""
         if not PROJECT_KEY.fullmatch(key):

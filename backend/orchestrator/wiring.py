@@ -8,8 +8,15 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 
 from api.config import Settings
+from api.health_checks import r2_from_settings
 from db.session import make_session_factory
-from llm_router.budget import db_agent_spend, db_daily_spend, db_story_spend
+from llm_router.budget import (
+    DbSandboxMeter,
+    db_agent_spend,
+    db_daily_spend,
+    db_story_spend,
+    db_visitor_spend,
+)
 from llm_router.recorder import db_recorder
 from llm_router.router import LlmRouter
 from orchestrator.checkpoints import postgres_checkpointer
@@ -21,7 +28,6 @@ from services.figma import FigmaClient
 from services.github import GitHubClient
 from services.jira import JiraClient
 from services.openrouter import OpenRouterClient
-from services.r2 import R2Credentials, R2Storage
 from services.secret_box import SecretBox
 from services.workspace import github_remote
 
@@ -76,13 +82,6 @@ def open_pipeline(
         and settings.r2_bucket
     ):
         raise NotConfiguredError(", ".join(missing))
-    if settings.sandbox_backend == "e2b":
-        if not settings.e2b_api_key:
-            raise NotConfiguredError("E2B_API_KEY (SANDBOX_BACKEND is e2b)")
-        sandbox_e2b.configure(sandbox_e2b.Config(settings.e2b_api_key.get_secret_value()))
-    else:
-        sandbox_e2b.configure(None)
-
     factory = make_session_factory(db_url)
     # Where humans answer a paused plan; own projects' runs name their project
     run_page = ""
@@ -90,6 +89,19 @@ def open_pipeline(
         run_page = f"{settings.website_url.rstrip('/')}/runs/{{ticket}}"
         if project_id is not None:
             run_page += f"?project={project_id}"
+
+    if settings.sandbox_backend != "e2b":
+        sandbox_e2b.configure(None)
+    elif not settings.e2b_api_key:
+        raise NotConfiguredError("E2B_API_KEY (SANDBOX_BACKEND is e2b)")
+    else:
+        sandbox_e2b.configure(
+            sandbox_e2b.Config(
+                settings.e2b_api_key.get_secret_value(),
+                template=settings.e2b_template,
+                meter=DbSandboxMeter(factory, settings.daily_sandbox_minutes),
+            )
+        )
     if project_id is None:
         own = Credentials(
             jira_site=settings.jira_base_url,
@@ -112,14 +124,7 @@ def open_pipeline(
             factory, project_id, SecretBox(settings.integrations_key.get_secret_value())
         )
     repo_url = github_remote(own.repo)
-    storage = R2Storage(
-        R2Credentials(
-            account_id=settings.r2_account_id,
-            access_key_id=settings.r2_access_key_id.get_secret_value(),
-            secret_access_key=settings.r2_secret_access_key.get_secret_value(),
-            bucket=settings.r2_bucket,
-        )
-    )
+    storage = r2_from_settings(settings)
     jira = JiraClient(own.jira_site, own.jira_email, own.jira_token)
     client = OpenRouterClient(settings.openrouter_api_key.get_secret_value())
     # The org argument is only used by list_repos/ping; PRs name their repo
@@ -134,6 +139,8 @@ def open_pipeline(
         daily_spend=db_daily_spend(factory),
         daily_budget_inr=settings.daily_budget_inr,
         agent_spend=db_agent_spend(factory),
+        visitor_spend=db_visitor_spend(factory, settings.agent_owner_email),
+        visitor_budget_inr=settings.visitor_daily_budget_inr,
     )
     try:
         with postgres_checkpointer(db_url) as checkpointer:

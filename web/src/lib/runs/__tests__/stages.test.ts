@@ -52,6 +52,8 @@ describe("stageOf", () => {
   it("maps graph nodes to their box, and others to -1", () => {
     expect(stageOf("read_ticket")).toBe(0);
     expect(stageOf("post_review")).toBe(4);
+    expect(stageOf("link_pr")).toBe(4);
+    expect(stageOf("count_fix")).toBe(4);
     expect(stageOf("post_problem")).toBe(-1);
     expect(stageOf(null)).toBe(-1);
   });

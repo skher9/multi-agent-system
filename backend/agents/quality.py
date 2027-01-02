@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import Any
 
+from agents.diff_parse import parse
 from services.sandbox import SandboxLimits
 from services.workspace import Workspace
 
@@ -29,7 +30,6 @@ ESLINT = f"{TOOLS}/node_modules/.bin/eslint"
 JSCPD = f"{TOOLS}/node_modules/.bin/jscpd"
 REPORT_DIR = "/tmp/mas-quality"  # noqa: S108  (inside the throwaway sandbox)
 CODE_FILE = re.compile(r"\.(js|jsx|mjs|cjs|ts|tsx|mts|cts)$")
-HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 MAX_FILES = 200  # more changed files than this: scan the first ones
 SCAN_TIMEOUT_SECONDS = 5 * 60
 NO_TOOLS = "MAS_NO_QUALITY_TOOLS"
@@ -54,19 +54,7 @@ class QualityFindings:
 
 def added_line_numbers(diff: str) -> dict[str, set[int]]:
     """For each file a unified diff adds lines to: those lines' numbers in the new file."""
-    added: dict[str, set[int]] = {}
-    path, line = "", 0
-    for text in diff.splitlines():
-        if text.startswith("+++ "):
-            path = text.removeprefix("+++ ").removeprefix("b/")
-        elif hunk := HUNK.match(text):
-            line = int(hunk.group(1))
-        elif text.startswith("+") and path != "/dev/null":
-            added.setdefault(path, set()).add(line)
-            line += 1
-        elif not text.startswith("-"):
-            line += 1  # a context line; removed lines aren't in the new file
-    return added
+    return {f.path: {n for n, _ in f.added} for f in parse(diff) if f.path and f.added}
 
 
 def scan_code(workspace: Workspace, diff: str) -> QualityFindings:

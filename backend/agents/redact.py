@@ -12,6 +12,8 @@ SECRETS = {
     "Slack token": re.compile(r"xox[abposr]-[A-Za-z0-9-]{10,}"),
     "Google API key": re.compile(r"AIza[0-9A-Za-z_-]{35}"),
     "private key": re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
+    # A signed token (header.payload.signature, both JSON parts base64url of "{\"")
+    "JWT": re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}"),
 }
 
 # Only redacted, not a gate finding: example URLs with passwords are common in tests

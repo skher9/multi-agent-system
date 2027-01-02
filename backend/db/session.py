@@ -19,6 +19,8 @@ def get_engine(database_url: str) -> Engine:
             # Neon's pooled endpoint runs PgBouncer. Server-side prepared statements
             # can break behind it, so psycopg must not create them.
             "prepare_threshold": None,
+            # Fail in seconds, not the OS default of minutes, when Neon can't be reached
+            "connect_timeout": 10,
         },
     )
 

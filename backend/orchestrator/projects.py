@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from api.config import Settings
 from db.models import DemoRun, Feature, Integration, IntegrationKind, Project, ProjectKind, User
+from orchestrator.credits import email_key
 from services.secret_box import SecretBox
 from services.workspace import github_remote
 
@@ -58,7 +59,7 @@ def _ensure_user(factory: sessionmaker[Session], auth_user_id: str, email: str) 
             return user.id
         user = session.scalar(select(User).where(User.email == email))
         if user is None:
-            user = User(email=email, auth_user_id=auth_user_id)
+            user = User(email=email, auth_user_id=auth_user_id, email_key=email_key(email))
             session.add(user)
             session.flush()
             return user.id
@@ -99,10 +100,10 @@ def own_project(session: Session, user_id: int) -> Project | None:
     )
 
 
-def visible_project_ids(session: Session, settings: Settings, user_id: int) -> list[int]:
-    """Projects whose runs this user may see: the demo, and every project of their own
-    (also ones whose GitHub they have since disconnected: the history is theirs)."""
-    demo = demo_project_id(session, settings)
+def visible_project_ids(session: Session, user_id: int, demo: int | None) -> list[int]:
+    """Projects whose runs this user may see: the demo (its id, from demo_project_id,
+    which the caller already has), and every project of their own (also ones whose GitHub
+    they have since disconnected: the history is theirs)."""
     rows = session.scalars(
         select(Project.id).where(or_(Project.user_id == user_id, Project.id == demo))
     )

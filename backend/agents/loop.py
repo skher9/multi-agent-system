@@ -44,8 +44,13 @@ EVENT_TEXT_MAX = 300  # arguments and errors are shortened to this in events
 EVENT_CODE_MAX = 20_000
 # Rejected answers before a turn switches to the strong model (routing on trouble)
 TROUBLE_REJECTIONS = 2
-# Stuck detector (like OpenHands'): the same call this many times in a row is refused
+# Stuck detector (like OpenHands'): the same call made MAX_SAME_CALL times within the last
+# STUCK_WINDOW calls is refused, and the turn moves to the strong model. A window, not "in a
+# row", so A/B/A/B alternation is caught too. Changing a file starts a fresh window: running
+# the tests again after an edit is progress, not a loop.
 MAX_SAME_CALL = 3
+STUCK_WINDOW = 6
+FILE_CHANGING_TOOLS = frozenset({"edit_file", "create_file", "delete_file"})
 # Old tool results are cleared, in one batch, once the conversation passes this size;
 # the newest few stay. Set high on purpose: in the ctx-1 benchmark, clearing at ~20k
 # tokens made the developer re-read the files it was working on, and with 90%+ of the
@@ -197,7 +202,7 @@ def run_agent[T: BaseModel](
     ]
     used = idle = grace = rounds = senior_calls = 0
     # The round limit grows with the grace actually granted, not the most it could be
-    recent: list[tuple[str, str]] = []  # every tool call so far, for the stuck detector
+    recent: list[tuple[str, str]] = []  # calls since the last file change (stuck detector)
     strong = strong_reason is not None
     rejections = 0
     if strong:
@@ -302,10 +307,9 @@ def run_agent[T: BaseModel](
             elif used >= max_tool_calls + grace:
                 logger.info("%s: refused %s, tool limit reached", role, name)
                 result = f"ERROR: tool limit ({max_tool_calls}) reached. Call {FINISH} now."
-            elif recent[-(MAX_SAME_CALL - 1) :] == [(name, arguments)] * (MAX_SAME_CALL - 1):
-                logger.info(
-                    "%s: refused %s, same call %d times in a row", role, name, MAX_SAME_CALL
-                )
+            elif recent[-STUCK_WINDOW:].count((name, arguments)) >= MAX_SAME_CALL - 1:
+                logger.info("%s: refused %s, same call %d times", role, name, MAX_SAME_CALL)
+                switch_up(f"the same {name} call {MAX_SAME_CALL} times")
                 result = (
                     f"ERROR: you made this exact call {MAX_SAME_CALL - 1} times in a row already "
                     "and got the same answer. Change your approach, or call "
@@ -331,8 +335,12 @@ def run_agent[T: BaseModel](
                     result += (
                         f"\n\n[{left} tool calls left. Call {FINISH} soon with what you know.]"
                     )
-            recent.append((name, arguments))
+            if name in FILE_CHANGING_TOOLS and not result.startswith("ERROR"):
+                recent.clear()  # a failed edit changed nothing: repeating it is still stuck
+            else:
+                recent.append((name, arguments))
             messages.append({"role": "tool", "tool_call_id": call["id"], "content": result})
+        idle = 0  # MAX_IDLE_ROUNDS counts replies without a tool call in a row, not in all
     raise AgentLoopError(f"no valid answer after {used} tool calls")
 
 

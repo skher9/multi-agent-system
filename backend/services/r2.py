@@ -25,7 +25,9 @@ class R2Credentials:
 class R2Storage:
     def __init__(self, creds: R2Credentials, endpoint_url: str | None = None) -> None:
         self.bucket = creds.bucket
-        self._s3: S3Client = boto3.client(
+        # From a Session of its own: boto3's default session isn't safe to share across
+        # threads. A client is (AWS docs), so build one and reuse it (health_checks caches).
+        self._s3: S3Client = boto3.session.Session().client(
             "s3",
             # Per Cloudflare's docs: account endpoint, region "auto".
             # endpoint_url is overridable only so tests can use a fake S3.
@@ -33,7 +35,12 @@ class R2Storage:
             region_name="auto",
             aws_access_key_id=creds.access_key_id,
             aws_secret_access_key=creds.secret_access_key,
-            config=Config(connect_timeout=3, read_timeout=10, retries={"max_attempts": 2}),
+            config=Config(
+                connect_timeout=3,
+                read_timeout=10,
+                retries={"max_attempts": 2},
+                signature_version="s3v4",  # what R2's presigned URLs accept
+            ),
         )
 
     def upload(self, key: str, data: bytes, content_type: str = "application/octet-stream") -> None:
@@ -41,6 +48,29 @@ class R2Storage:
 
     def download(self, key: str) -> bytes:
         return self._s3.get_object(Bucket=self.bucket, Key=key)["Body"].read()
+
+    def exists(self, key: str) -> bool:
+        try:
+            self._s3.head_object(Bucket=self.bucket, Key=key)
+        except self._s3.exceptions.ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") in {"404", "NoSuchKey", "NotFound"}:
+                return False
+            raise
+        return True
+
+    def presigned_get(self, key: str, *, seconds: int, content_type: str, filename: str) -> str:
+        """A link that downloads the file straight from R2 for `seconds`, with these
+        headers on the response. R2 answers Range requests itself."""
+        return self._s3.generate_presigned_url(
+            "get_object",
+            Params={
+                "Bucket": self.bucket,
+                "Key": key,
+                "ResponseContentType": content_type,
+                "ResponseContentDisposition": f'inline; filename="{filename}"',
+            },
+            ExpiresIn=seconds,
+        )
 
     def delete(self, key: str) -> None:
         self._s3.delete_object(Bucket=self.bucket, Key=key)

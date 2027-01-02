@@ -2,6 +2,7 @@
 
 from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext
+from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any
 
@@ -30,6 +31,7 @@ def no_credit_check(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setattr(runs, "queue_job", lambda factory, feature_id, task_id, **_: None)
     monkeypatch.setattr(runs, "ensure_feature", lambda factory, project_id, ticket: 7)
     monkeypatch.setattr(runs, "_status_of", lambda session, project_id, ticket: "new")
+    monkeypatch.setattr(runs, "visitor_spend_today", lambda factory, settings: Decimal(0))
     monkeypatch.setattr(runs, "record_demo_run", lambda factory, user_id, ticket: None)
     monkeypatch.setattr(runs, "_visible", lambda session, user_id, project_id: (1, True))
     monkeypatch.setattr(runs, "started_demo_run", lambda session, user_id, ticket: True)

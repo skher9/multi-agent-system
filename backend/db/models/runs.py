@@ -37,6 +37,8 @@ class AgentRun(IdMixin, TimestampMixin, Base):
 
 class LlmCall(IdMixin, TimestampMixin, Base):
     __tablename__ = "llm_calls"
+    # The daily budget sums the last 24 hours before every model call
+    __table_args__ = (Index("ix_llm_calls_created_at", "created_at"),)
 
     agent_run_id: Mapped[int] = mapped_column(
         BigInteger, ForeignKey("agent_runs.id", ondelete="CASCADE"), index=True
@@ -51,6 +53,9 @@ class LlmCall(IdMixin, TimestampMixin, Base):
     # Numeric(12, 4) holds up to ₹99,999,999.9999 exactly.
     cost_inr: Mapped[Decimal] = mapped_column(Numeric(12, 4))
     latency_ms: Mapped[int]
+    # True: an attempt OpenRouter may have billed without a cost (a timeout, a failure
+    # mid-generation); cost_inr is the router's pessimistic estimate
+    estimated: Mapped[bool] = mapped_column(default=False, server_default="false")
 
 
 class EventKind(StrEnum):
@@ -103,3 +108,13 @@ class DemoRun(IdMixin, TimestampMixin, Base):
 
     user_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="CASCADE"))
     ticket: Mapped[str] = mapped_column(String(32))  # Jira key, e.g. KAN-12
+
+
+class SandboxUsage(IdMixin, TimestampMixin, Base):
+    """One cloud sandbox's life (E2B bills per second alive), for the daily sandbox cap.
+    Booked pessimistically when it starts and corrected when it is killed."""
+
+    __tablename__ = "sandbox_usage"
+    __table_args__ = (Index("ix_sandbox_usage_created_at", "created_at"),)
+
+    seconds: Mapped[Decimal] = mapped_column(Numeric(10, 1))

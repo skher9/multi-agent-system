@@ -4,7 +4,6 @@ import Link from "next/link";
 import { type ReactNode, useEffect, useState } from "react";
 
 import { ButtonLink } from "@/components/button";
-import { useOwnProject } from "@/components/own-project";
 import { StatusLabel } from "@/components/status-label";
 import { Card } from "@/components/ui/card";
 import { Chip } from "@/components/ui/chip";
@@ -12,7 +11,7 @@ import { StagePips } from "@/components/ui/stage-pips";
 import { TONE_HOVER_SHADOW, type Tone } from "@/components/ui/tone";
 import { api } from "@/lib/api/client";
 import type { components } from "@/lib/api/schema";
-import { useCredits } from "@/lib/runs/use-credits";
+import { useCredits, useOwnProject } from "@/lib/account/account";
 import {
   day,
   duration,

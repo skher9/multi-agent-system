@@ -5,10 +5,12 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from api.config import get_settings
 from api.routes import health, jobs, learn, me, project, recordings, runs
+from services import logs
 
 
 def create_app() -> FastAPI:
     settings = get_settings()
+    logs.configure(settings.log_format)
     app = FastAPI(
         title="Multi-Agent System API",
         version="0.1.0",

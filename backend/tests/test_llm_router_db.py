@@ -5,6 +5,7 @@ Skipped when DATABASE_URL_TEST isn't set (for example in CI).
 
 import uuid
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from decimal import Decimal
 
 import pytest
@@ -115,3 +116,79 @@ def test_story_spend_is_zero_before_any_call(
 ) -> None:
     _, run_id = make_run(None)
     assert db_story_spend(factory)(run_id) == Decimal("0")
+
+
+def test_estimated_attempts_are_saved_as_such(
+    factory: sessionmaker[Session], make_run: MakeRun
+) -> None:
+    _, run_id = make_run(None)
+    db_recorder(factory)(replace(call(run_id, "1.5"), estimated=True))
+    with factory() as session:
+        row = session.scalars(select(LlmCall).where(LlmCall.agent_run_id == run_id)).one()
+    assert row.estimated and row.cost_inr == Decimal("1.5")
+
+
+def test_reconcile_flags_spend_we_did_not_record(
+    factory: sessionmaker[Session], make_run: MakeRun
+) -> None:
+    import httpx2
+
+    from llm_router.reconcile import reconcile
+    from services.openrouter import OpenRouterClient
+
+    _, run_id = make_run(None)
+    db_recorder(factory)(call(run_id, "96.5"))  # $1 at ₹96.5
+
+    def client(daily: float) -> OpenRouterClient:
+        body = {"data": {"usage_daily": daily, "limit": 20}}
+        return OpenRouterClient(
+            "k", transport=httpx2.MockTransport(lambda _: httpx2.Response(200, json=body))
+        )
+
+    ours = reconcile(client(0), factory, Decimal("96.5")).recorded_usd
+    assert ours >= Decimal("1")  # ours, plus whatever else the test branch has today
+    assert not reconcile(client(float(ours)), factory, Decimal("96.5")).unaccounted
+    assert reconcile(client(float(ours * 2 + 1)), factory, Decimal("96.5")).unaccounted
+
+
+def test_sandbox_meter_books_corrects_and_caps(factory: sessionmaker[Session]) -> None:
+    from db.models import SandboxUsage
+    from llm_router.budget import DbSandboxMeter, SandboxBudgetExceededError
+
+    before = DbSandboxMeter(factory, Decimal("1000000")).minutes_today()
+    meter = DbSandboxMeter(factory, before + 10)
+    usage_id = meter.started(900)
+    try:
+        assert meter.minutes_today() == before + 15
+        with pytest.raises(SandboxBudgetExceededError, match="daily sandbox time used"):
+            meter.check()
+        meter.ran(usage_id, 60)
+        assert meter.minutes_today() == before + 1
+        meter.check()  # under the cap again
+    finally:
+        with factory.begin() as session:
+            session.delete(session.get_one(SandboxUsage, usage_id))
+
+
+def test_cleanup_deletes_only_old_threads(factory: sessionmaker[Session]) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from langgraph.checkpoint.base import empty_checkpoint
+
+    from orchestrator.checkpoints import postgres_checkpointer
+    from orchestrator.retention import delete_stale_checkpoints
+
+    assert test_db_url is not None
+    old, fresh = f"old-{uuid.uuid4().hex}", f"fresh-{uuid.uuid4().hex}"
+    with postgres_checkpointer(test_db_url.get_secret_value()) as saver:
+        for thread, age in ((old, timedelta(days=40)), (fresh, timedelta(days=1))):
+            checkpoint = empty_checkpoint()
+            checkpoint["ts"] = (datetime.now(UTC) - age).isoformat()
+            config = {"configurable": {"thread_id": thread, "checkpoint_ns": ""}}
+            saver.put(config, checkpoint, {}, {})  # type: ignore[arg-type]
+        try:
+            assert delete_stale_checkpoints(factory, saver) >= 1
+            assert saver.get_tuple({"configurable": {"thread_id": old}}) is None
+            assert saver.get_tuple({"configurable": {"thread_id": fresh}}) is not None
+        finally:
+            saver.delete_thread(fresh)

@@ -26,6 +26,9 @@ class User(IdMixin, TimestampMixin, Base):
     # Runs started, counted against the free runs every account gets (orchestrator/credits.py).
     # Kept when an account is deleted and the email signs up again, so that doesn't reset it
     runs_used: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # The inbox behind the email (orchestrator/credits.email_key): one inbox's aliases
+    # (a.b@gmail.com, ab+2@gmail.com) share one set of free runs
+    email_key: Mapped[str | None] = mapped_column(String(320), index=True)
 
 
 class Project(IdMixin, TimestampMixin, Base):

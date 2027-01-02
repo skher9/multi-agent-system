@@ -10,6 +10,7 @@
  * the browser asks /api/auth/token for a short-lived signed token, and the API checks
  * its signature against the public keys at /api/auth/jwks.
  */
+import { attachDatabasePool } from "@vercel/functions";
 import { betterAuth } from "better-auth";
 import { nextCookies } from "better-auth/next-js";
 import { jwt } from "better-auth/plugins";
@@ -39,7 +40,16 @@ export function enabledProviders(): SocialProvider[] {
   return [google && "google", github && "github"].filter(Boolean) as SocialProvider[];
 }
 
-const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+// Small and quick to let go: each Vercel instance has its own pool, and Neon's pooler
+// counts every open connection. attachDatabasePool closes idle ones before Vercel
+// suspends the instance, instead of leaving them to time out on Neon's side.
+const pool = new Pool({
+  connectionString: process.env.DATABASE_URL,
+  max: 5,
+  idleTimeoutMillis: 5_000,
+  connectionTimeoutMillis: 10_000,
+});
+attachDatabasePool(pool);
 
 export const auth = betterAuth({
   database: pool,

@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 
 import { api } from "@/lib/api/client";
 import { GIVE_UP_MS, type Job, POLL_MS, backoff, jobEnded, jobNote } from "@/lib/runs/polling";
+import type { components } from "@/lib/api/schema";
 import type { EventKind, RunEvent, RunView } from "@/lib/runs/types";
 
 import { RunWindow } from "./run-window";
@@ -63,6 +64,7 @@ export function LiveRun() {
       }
       timer = setTimeout(poll, ms);
     }
+    let showing = false; // the run is on screen (not the waiting or error message)
 
     let asking = false; // one request at a time: showing the tab again mustn't start a second loop
 
@@ -81,6 +83,7 @@ export function LiveRun() {
       if (cancelled) return;
       const data = answer?.data;
       if (!data) {
+        showing = false;
         const status = answer?.response.status;
         if (status === 401) {
           setState({ kind: "error", message: "Your login expired. Refresh the page." });
@@ -89,6 +92,12 @@ export function LiveRun() {
         if (status === 404) setState({ kind: "waiting" });
         else if (!current) setState({ kind: "error", message: "Couldn't load the run. Retrying…" });
         delay = backoff(delay);
+        again(delay);
+        return;
+      }
+      const ended = jobEnded(job);
+      if (showing && current && data.events.length === 0 && sameRun(current, data) && !ended) {
+        delay = backoff(delay); // nothing new: no re-render
         again(delay);
         return;
       }
@@ -120,8 +129,9 @@ export function LiveRun() {
       const lastStart = current.events.findLastIndex((e) => e.kind === "run_started");
       const latest = current.events.slice(Math.max(lastStart, 0));
       const stopped =
-        latest.some((e) => STOPPED.includes(e.kind) && e.id > watching.after) || jobEnded(job);
+        latest.some((e) => STOPPED.includes(e.kind) && e.id > watching.after) || ended;
       setState({ kind: "run", run: { ...current, events: latest }, stopped });
+      showing = true;
       delay = fresh.length > 0 ? POLL_MS : backoff(delay);
       if (!stopped) again(delay);
     }
@@ -203,4 +213,15 @@ function endMark(run: RunView): string {
   if (end?.kind === "run_failed") return "✗ Failed";
   if (end?.kind === "run_paused") return "⏸ Needs approval";
   return end?.data.outcome === "ready_to_merge" ? "✓ PR ready" : "! Needs you";
+}
+
+type Timeline = components["schemas"]["RunTimeline"];
+
+/** The poll brought nothing the window shows: no events, and the same title and links. */
+function sameRun(run: RunView, data: Timeline): boolean {
+  return (
+    run.prUrl === (data.pr_url ?? null) &&
+    run.links?.branchUrl === (data.branch_url ?? null) &&
+    run.title === (data.title === data.ticket ? "" : data.title)
+  );
 }

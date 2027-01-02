@@ -23,10 +23,11 @@ import os
 import shlex
 import tarfile
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, Protocol
 
 from services.sandbox import NETWORK, SandboxLimits, SandboxResult
 
@@ -57,17 +58,48 @@ SandboxFactory = Callable[..., Any]  # e2b.Sandbox.create; tests pass a fake
 log = logging.getLogger(__name__)
 
 
+class SandboxMeter(Protocol):
+    """Where sandbox time goes (E2B bills every second a sandbox is alive)."""
+
+    def check(self) -> None:
+        """Raise to refuse a new sandbox (the daily sandbox time is used up)."""
+
+    def started(self, seconds: float) -> int:
+        """A sandbox started and may live `seconds`: book that much; returns its id."""
+        ...
+
+    def ran(self, usage_id: int, seconds: float) -> None:
+        """Replace a sandbox's booked seconds (it lives longer, or closed sooner)."""
+
+
 @dataclass
 class Config:
     api_key: str
     template: str = TEMPLATE
     create: SandboxFactory | None = None  # None = the real e2b.Sandbox.create
+    meter: SandboxMeter | None = None  # None: not metered (local runs, tests)
 
 
 @dataclass
 class _Session:
     sandbox: Any
     sent: Manifest = field(default_factory=dict)  # host files as last synced
+    started: float = field(default_factory=time.monotonic)
+    usage_id: int | None = None  # its row in the meter
+    booked: float = 0.0  # seconds booked: the most it can have lived if we never kill it
+
+
+def _book(session: _Session, seconds: float) -> None:
+    """Tell the meter this sandbox's time so far. Never fails a run: metering is a guard,
+    and E2B's own timeout still ends a sandbox we lose track of."""
+    meter = _config.meter if _config else None
+    if meter is None or session.usage_id is None:
+        return
+    try:
+        meter.ran(session.usage_id, seconds)
+        session.booked = seconds
+    except Exception as exc:  # noqa: BLE001
+        log.warning("could not record sandbox time: %s", exc)
 
 
 _config: Config | None = None
@@ -99,7 +131,12 @@ def run(
 
     session = _session(workspace, network)
     box = session.sandbox
-    box.set_timeout(max(IDLE_SECONDS, limits.timeout_seconds + 60))
+    lives = max(IDLE_SECONDS, limits.timeout_seconds + 60)
+    box.set_timeout(lives)
+    # Booked up front, as if we never kill it: a worker that dies mid-run still counts
+    most = time.monotonic() - session.started + lives
+    if most > session.booked:
+        _book(session, most)
     if workspace is not None:
         _push(session, workspace, masked_paths)
     for host, target in extra_mounts:
@@ -138,6 +175,8 @@ def close(workspace: Path | None) -> None:
             session.sandbox.kill()
         except Exception as exc:  # noqa: BLE001  (E2B's idle timeout is the backstop)
             log.warning("could not kill E2B sandbox: %s", exc)
+            continue  # still alive: keep the pessimistic booking
+        _book(session, time.monotonic() - session.started)
 
 
 def network_options(network: str) -> dict[str, Any]:
@@ -165,6 +204,8 @@ def _session(workspace: Path | None, network: str) -> _Session:
         session = _sessions.get(key)
     if session is not None:
         return session
+    if _config.meter is not None:
+        _config.meter.check()  # raises past the daily sandbox time
     create = _config.create
     if create is None:
         from e2b import Sandbox
@@ -178,6 +219,12 @@ def _session(workspace: Path | None, network: str) -> _Session:
         **network_options(network),
     )
     session = _Session(box)
+    if _config.meter is not None:
+        try:
+            session.usage_id = _config.meter.started(IDLE_SECONDS)
+            session.booked = IDLE_SECONDS
+        except Exception as exc:  # noqa: BLE001  (see _book)
+            log.warning("could not record sandbox time: %s", exc)
     with _lock:
         _sessions[key] = session
     return session
@@ -293,9 +340,11 @@ def _pull_folder(box: Any, host: Path, target: str) -> None:
         tar.extractall(host, filter="data")  # "data" refuses links out, absolute paths, devices
 
 
-def build_template(api_key: str) -> str:
+def build_template(api_key: str, alias: str = TEMPLATE) -> str:
     """Build the E2B image: the same tools as sandbox/Dockerfile, minus the npm proxy
-    (E2B's egress rules do that job). Returns the build's template id."""
+    (E2B's egress rules do that job). Returns the build's template id. The deploy script
+    names each build after its commit, so a rebuild never changes the image under runs
+    already going; the worker's E2B_TEMPLATE says which one to use."""
     from e2b import Template
 
     repo_root = Path(__file__).resolve().parents[2]
@@ -363,7 +412,7 @@ def build_template(api_key: str) -> str:
     limits = SandboxLimits()
     info = Template.build(
         template,
-        alias=TEMPLATE,
+        alias=alias,
         cpu_count=int(limits.cpus),
         memory_mb=int(limits.memory.rstrip("g")) * 1024,
         api_key=api_key,

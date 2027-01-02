@@ -182,3 +182,34 @@ def test_schema_is_strict_mode_friendly() -> None:
     schema: dict[str, Any] = RESPONSE_FORMAT["json_schema"]["schema"]  # type: ignore[index]
     assert schema["additionalProperties"] is False
     assert set(schema["required"]) == set(schema["properties"])
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "Here is the spec:\n```json\n{spec}\n```\nLet me know if you need more.",
+        "Sure! {spec} Hope that helps.",
+        "```{spec}```",
+    ],
+)
+def test_strip_fences_with_surrounding_prose(reply: str) -> None:
+    router, sent = make_reader(reply.replace("{spec}", json.dumps(READY)))
+    assert read_ticket(router, TICKET, agent_run_id=1).status == "ready"
+    assert len(sent) == 1  # no retry wasted on the prose
+
+
+@pytest.mark.parametrize("field", ["acceptance_criteria", "requirements"])
+def test_blank_criteria_rejected(field: str) -> None:
+    with pytest.raises(ValueError, match="must not be blank"):
+        TicketSpec.model_validate({**READY, field: ["Visiting /contact shows a form", "  "]})
+
+
+def test_blank_questions_rejected() -> None:
+    with pytest.raises(ValueError, match="must not be blank"):
+        TicketSpec.model_validate({**BLOCKED, "questions": [""]})
+
+
+def test_items_are_stripped_and_schema_has_no_min_length() -> None:
+    spec = TicketSpec.model_validate({**READY, "requirements": ["  Form  "]})
+    assert spec.requirements == ["Form"]
+    assert "minLength" not in json.dumps(RESPONSE_FORMAT)

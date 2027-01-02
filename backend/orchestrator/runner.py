@@ -35,11 +35,19 @@ from llm_router.budget import (
     AgentBudgetExceededError,
     BudgetExceededError,
     DailyBudgetExceededError,
+    VisitorBudgetExceededError,
 )
 from llm_router.models import Role
 from llm_router.router import LlmRouter
 from orchestrator.decisions import PlanDecision
-from orchestrator.graph import PipelineStop, RunContext, RunInput, RunState, build_graph
+from orchestrator.graph import (
+    PipelineStop,
+    RunContext,
+    RunInput,
+    RunState,
+    build_graph,
+    recount_crashed_fix,
+)
 from orchestrator.records import (
     agent_run,
     claim_feature,
@@ -54,6 +62,7 @@ from orchestrator.records import (
     update_feature,
 )
 from orchestrator.routing import planner_tier, reviewer_tier
+from services import logs
 from services.figma import FigmaClient, FigmaError
 from services.github import GitHubClient
 from services.jira import TICKET_KEY, JiraClient
@@ -314,11 +323,23 @@ def make_fix(
     branch: str,
     run_id: int,
     on_event: EventSink = ignore_events,
+    *,
+    base_sha: str = "",
 ) -> tuple[DevResult, str]:
-    """Clone the agent's branch, fix the review's issues, commit on top and push."""
+    """Clone the agent's branch, fix the review's issues, commit on top and push.
+    base_sha (the planned commit): the fix's finish must pass the whole gate, like
+    verify's, not only the checks (none given: only the checks)."""
     step(on_event, Role.DEVELOPER, f"Fixing {len(review.issues)} review comment(s)")
     with cloned(pipeline, Role.DEVELOPER, on_event) as workspace:
         workspace.checkout(branch)
+        tools = RepoTools(workspace, typecheck_after_edit=False)
+        deletions = {c.path for c in plan.changes if c.action == "delete"}
+
+        def gate_failures() -> list[str]:
+            if error := tools.install():
+                return [f"installing the packages failed:\n{error}"]
+            return run_gate(tools, workspace, base_sha, deletions).failures
+
         dev = developed(
             partial(
                 develop_ticket,
@@ -328,6 +349,7 @@ def make_fix(
                 workspace,
                 agent_run_id=run_id,
                 review=review,
+                check=gate_failures if base_sha else None,
                 rules=project_rules(pipeline.factory, pipeline.project_id),
                 on_event=on_event,
             )
@@ -596,6 +618,7 @@ RESUMABLE = {"failed", "interrupted", "timed_out", "running"}
 # Plain sentences for the run window about why a run ended early. Other errors show only
 # their type: their messages may hold details visitors shouldn't see.
 BUDGET_MESSAGES: dict[type[BudgetExceededError], str] = {
+    VisitorBudgetExceededError: "Today's runs for visitors are used up. Try again tomorrow.",
     DailyBudgetExceededError: "The demo has used today's model budget. Try again tomorrow.",
     AgentBudgetExceededError: "One agent used its whole budget for its turn, so the run stopped.",
     BudgetExceededError: "This ticket used its model budget, so the run stopped.",
@@ -632,6 +655,7 @@ def run_ticket(
     if (approve_plan or plan_decision) and pipeline.checkpointer is None:
         raise ValueError("pausing for plan approval needs a checkpointer")
     feature_id = ensure_feature(pipeline.factory, pipeline.project_id, ticket_key)
+    logs.set_fields(ticket=ticket_key, feature_id=feature_id)
     before, attempt = feature_state(pipeline.factory, feature_id)
     token = claim_feature(pipeline.factory, feature_id)
     if token is None:
@@ -670,6 +694,8 @@ def run_ticket(
         event(EventKind.RUN_ENDED, {"outcome": "budget_used", "message": message})
         return cast(RunState, {"outcome": "budget_used"})
     except BaseException as exc:
+        # The traceback goes to the logs; the timeline keeps only the error's type
+        logger.exception("%s: run failed", ticket_key)
         set_status("failed")
         event(EventKind.RUN_FAILED, {"error": type(exc).__name__})
         raise
@@ -721,8 +747,8 @@ class _Run:
             make_review=lambda spec, plan, branch, base, summary, previous, run_id: make_review(
                 pipeline, spec, plan, branch, base, summary, previous, run_id, events(run_id)
             ),
-            make_fix=lambda key, spec, plan, review, branch, run_id: make_fix(
-                pipeline, key, spec, plan, review, branch, run_id, events(run_id)
+            make_fix=lambda key, spec, plan, review, branch, run_id, base: make_fix(
+                pipeline, key, spec, plan, review, branch, run_id, events(run_id), base_sha=base
             ),
             comment_pr=lambda number, body: comment_pr(pipeline, number, body),
             make_verify=lambda key, spec, plan, branch, base: make_verify(
@@ -755,6 +781,7 @@ class _Run:
             # The decision was taken, then the run stopped (a deploy): its job, back on
             # the queue, carries the run on from where it stopped. No revision check: the
             # API queues decisions only while a plan waits, so only that job gets here
+            recount_crashed_fix(graph, config)
             graph_input = None
         elif plan_decision is not None:
             asked = saved.interrupts[0].value if saved is not None and waiting else None
@@ -776,6 +803,7 @@ class _Run:
             and saved.values.get("approve_plan", False) == approve_plan
             and saved.values.get("figma_url", "") == figma_url
         ):
+            recount_crashed_fix(graph, config)
             graph_input = None  # None tells LangGraph "continue from the checkpoint"
         else:
             if saved is not None and saved.values:  # this thread has a run in it: a new one
@@ -791,9 +819,15 @@ class _Run:
         final: dict[str, Any] = {}
         self.event(EventKind.RUN_STARTED, {"resumed": graph_input is None})
         # "tasks" says a box started (its finish comes as "updates" too); "updates" says
-        # which box just finished; "values" is the state after it.
+        # which box just finished; "values" is the state after it. durability="sync" saves
+        # each box before the next starts, so a crash never redoes a box that finished
+        # (and its pushes or comments). Only with a checkpointer: LangGraph fails without.
         for mode, chunk in graph.stream(
-            graph_input, config, context=self.context(), stream_mode=["tasks", "updates", "values"]
+            graph_input,
+            config,
+            context=self.context(),
+            stream_mode=["tasks", "updates", "values"],
+            durability="sync" if pipeline.checkpointer is not None else None,
         ):
             if mode == "tasks":
                 task = cast(dict[str, Any], chunk)

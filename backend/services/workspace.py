@@ -115,11 +115,13 @@ class Workspace:
         progress), instead of only what's committed."""
         if not SHA.fullmatch(base):
             raise ValueError(f"not a commit sha: {base!r}")
+        # quotePath off: a non-ASCII path appears as itself, not as octal escapes
+        unquoted = ("-c", "core.quotePath=false")
         if not uncommitted:
-            return self._git("diff", f"{base}..HEAD")
+            return self._git(*unquoted, "diff", f"{base}..HEAD")
         # Marks new files as "will be added" (no content staged), so diff shows them
         self._git("add", "--intent-to-add", "--all")
-        return self._git("diff", base)
+        return self._git(*unquoted, "diff", base)
 
     def create_branch(self, name: str, start: str | None = None) -> None:
         """Create and switch to a branch, from `start` (a commit sha) or the current commit."""

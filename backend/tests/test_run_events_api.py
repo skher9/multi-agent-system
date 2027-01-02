@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from api.config import get_settings
 from api.db import session_factory
 from api.main import app
-from db.models import EventKind, User
+from db.models import EventKind, Feature, User
 from db.session import make_session_factory
 from orchestrator.projects import ensure_user, record_demo_run
 from orchestrator.records import ensure_feature, ensure_project, record_event, update_feature
@@ -88,6 +88,35 @@ def test_recent_runs_lists_the_ticket_with_its_pr(
     assert mine["pr_url"] == url
     assert mine["node"] == "review"  # the box it last entered, for the stage pips
     assert "cost_inr" not in mine  # spend stays internal
+
+
+def test_board_shows_the_newest_pr(ticket: tuple[str, int], factory: sessionmaker[Session]) -> None:
+    """Newest by when it was recorded: as text, pull/9 sorts after pull/12."""
+    key, feature_id = ticket
+    for number in (9, 12):
+        url = f"https://github.com/o/r/pull/{number}"
+        record_event(
+            factory, feature_id, EventKind.NODE_FINISHED, {"node": "open_pr", "pr_url": url}
+        )
+    mine = next(r for r in client.get("/runs").json() if r["ticket"] == key)
+    assert mine["pr_url"].endswith("/pull/12")
+
+
+def test_events_keep_the_features_board_copies(
+    ticket: tuple[str, int], factory: sessionmaker[Session]
+) -> None:
+    """The board reads the PR and box off the feature row; an event doesn't move the
+    story up the board (its updated_at stays)."""
+    _, feature_id = ticket
+    with factory() as session:
+        before = session.get_one(Feature, feature_id).updated_at
+    record_event(factory, feature_id, EventKind.NODE_STARTED, {"node": "open_pr"})
+    url = "https://github.com/o/r/pull/3"
+    record_event(factory, feature_id, EventKind.NODE_FINISHED, {"node": "open_pr", "pr_url": url})
+    record_event(factory, feature_id, EventKind.STEP, {"text": "hi"})
+    with factory() as session:
+        feature = session.get_one(Feature, feature_id)
+        assert (feature.pr_url, feature.last_node, feature.updated_at) == (url, "open_pr", before)
 
 
 def test_timeline_links_to_ticket_repo_and_branch(

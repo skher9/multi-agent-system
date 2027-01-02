@@ -20,8 +20,10 @@ from sqlalchemy.orm import Session, sessionmaker
 from api.auth import CurrentUser, User, current_user, is_owner
 from api.config import Settings, get_settings
 from api.db import SessionFactory, session_factory
+from api.ratelimit import rate_limit
 from api.routes.jobs import JobStarted
 from db.models import AgentRun, EventKind, Feature, LlmCall, Project, RunEvent, Task
+from llm_router import budget
 from orchestrator.credits import NoRunsLeftError, queue_job, refund_job, runs_left
 from orchestrator.decisions import PlanDecision
 from orchestrator.projects import (
@@ -48,6 +50,9 @@ router = APIRouter(prefix="/runs", tags=["runs"], dependencies=[Depends(current_
 TicketKey = Annotated[str, StringConstraints(pattern=f"^{TICKET_KEY.pattern}$")]
 # Which project: left out = the demo
 ProjectId = Annotated[int | None, Query(ge=1)]
+# Starting runs (both routes count together) and answering plans, per user
+RUN_LIMIT = rate_limit("runs", 10, 60 * 60)
+DECISION_LIMIT = rate_limit("plan-decision", 30, 60 * 60)
 
 
 def _a_figma_link(value: str) -> str:
@@ -70,7 +75,7 @@ class RunRequest(BaseModel):
     project_id: int | None = None  # the user's own project; None = the demo
 
 
-@router.post("", status_code=status.HTTP_202_ACCEPTED)
+@router.post("", status_code=status.HTTP_202_ACCEPTED, dependencies=[RUN_LIMIT])
 def start_run(body: RunRequest, user: CurrentUser) -> JobStarted:
     """Queue a run of an existing ticket. 202 = accepted, not finished. Each run uses one
     of the account's free runs (403 when none are left), and a ticket already running
@@ -130,7 +135,7 @@ class TicketStarted(JobStarted):
 VISITOR_LABEL = "visitor-request"
 
 
-@router.post("/new", status_code=status.HTTP_202_ACCEPTED)
+@router.post("/new", status_code=status.HTTP_202_ACCEPTED, dependencies=[RUN_LIMIT])
 def new_ticket_run(body: NewTicketRequest, user: CurrentUser) -> TicketStarted:
     """Write a new ticket on the demo project and run it. The ticket, its run and its pull
     request are this account's alone. Uses one free run (403 when none are left)."""
@@ -138,8 +143,10 @@ def new_ticket_run(body: NewTicketRequest, user: CurrentUser) -> TicketStarted:
     factory = session_factory()
     user_id = ensure_user(factory, user.id, user.email)
     # Checked before the ticket is written, so a "no runs left" leaves no ticket behind
-    if not is_owner(user) and runs_left(factory, user_id, settings.free_runs) <= 0:
-        raise _no_runs_left(settings.free_runs)
+    if not is_owner(user):
+        check_visitor_budget(factory, settings)
+        if runs_left(factory, user_id, settings.free_runs) <= 0:
+            raise _no_runs_left(settings.free_runs)
     with factory() as session:
         project_id = demo_project(factory, session, settings)
     jira = demo_jira(settings)
@@ -175,10 +182,13 @@ def queue(
 
     The job id is made here and recorded on the ticket first: a job the ticket no longer
     names (a double click queued another) is dropped by the worker (workers/tasks.py)."""
-    free_runs = get_settings().free_runs
+    settings = get_settings()
+    free_runs = settings.free_runs
+    limit = free_runs if charge and not is_owner(user) else None
+    if limit is not None:
+        check_visitor_budget(factory, settings)
     job_id = str(uuid.uuid4())
     feature_id = ensure_feature(factory, project_id, ticket)
-    limit = free_runs if charge and not is_owner(user) else None
     try:
         queue_job(factory, feature_id, job_id, user_id=user_id, free_runs=limit)
     except NoRunsLeftError:
@@ -189,6 +199,16 @@ def queue(
         refund_job(factory, job_id)
         raise
     return job_id
+
+
+def check_visitor_budget(factory: sessionmaker[Session], settings: Settings) -> None:
+    """429 once visitors' runs have spent their share of the day's model budget, so
+    visitors can't use up the owner's runs too."""
+    if visitor_spend_today(factory, settings) >= settings.visitor_daily_budget_inr:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            "Today's runs for visitors are used up. Watch a replay, or come back tomorrow",
+        )
 
 
 def _no_runs_left(free_runs: int) -> HTTPException:
@@ -267,6 +287,11 @@ def _check_own_run(user: User, project_id: int, ticket: str) -> None:
             )
 
 
+def visitor_spend_today(factory: sessionmaker[Session], settings: Settings) -> Decimal:
+    """Model spend in the last 24 hours on every run not the owner's (llm_router.budget)."""
+    return budget.visitor_spend_today(factory, settings.agent_owner_email)
+
+
 def _spent_today(session: Session, user_id: int) -> Decimal:
     """Model spend on the user's own projects, last 24 hours."""
     since = func.now() - timedelta(hours=24)
@@ -313,32 +338,12 @@ def recent_runs(user: CurrentUser, factory: SessionFactory) -> list[RunSummary]:
             select(Feature)
             .where(
                 Feature.jira_key.is_not(None),
-                Feature.project_id.in_(visible_project_ids(session, settings, user_id)),
+                Feature.project_id.in_(visible_project_ids(session, user_id, demo)),
                 runs_visible_to(user_id, demo, owner=is_owner(user)),
             )
             .order_by(Feature.updated_at.desc())
             .limit(RECENT_RUNS)
         ).all()
-        ids = [f.id for f in features]
-        prs = dict(
-            session.execute(
-                select(RunEvent.feature_id, func.max(RunEvent.data["pr_url"].astext))
-                .where(RunEvent.feature_id.in_(ids), RunEvent.data.has_key("pr_url"))
-                .group_by(RunEvent.feature_id)
-            ).all()
-        )
-        latest_box = (
-            select(func.max(RunEvent.id))
-            .where(RunEvent.feature_id.in_(ids), RunEvent.kind == EventKind.NODE_STARTED)
-            .group_by(RunEvent.feature_id)
-        )
-        nodes = dict(
-            session.execute(
-                select(RunEvent.feature_id, RunEvent.data["node"].astext).where(
-                    RunEvent.id.in_(latest_box)
-                )
-            ).all()
-        )
         return [
             RunSummary(
                 ticket=f.jira_key or "",
@@ -346,8 +351,8 @@ def recent_runs(user: CurrentUser, factory: SessionFactory) -> list[RunSummary]:
                 demo=f.project_id == demo,
                 title=f.title.removeprefix(f"{f.jira_key}: "),
                 status=shown_status(f),
-                pr_url=prs.get(f.id),
-                node=nodes.get(f.id),
+                pr_url=f.pr_url,
+                node=f.last_node,
                 started_at=f.created_at,
                 updated_at=f.updated_at,
             )
@@ -443,13 +448,6 @@ def run_events(
             .order_by(RunEvent.id)
             .limit(MAX_EVENTS)
         ).all()
-        # The open_pr box records the PR's address when it finishes
-        pr_url = session.scalar(
-            select(RunEvent.data["pr_url"].astext)
-            .where(RunEvent.feature_id == feature.id, RunEvent.data.has_key("pr_url"))
-            .order_by(RunEvent.id.desc())
-            .limit(1)
-        )
         found = (
             project_links(ticket.split("-")[0])
             if demo
@@ -477,7 +475,7 @@ def run_events(
             else None,
             project=found,
             status=shown_status(feature),
-            pr_url=pr_url,
+            pr_url=feature.pr_url,
             events=[
                 EventOut(
                     id=row.id,
@@ -491,7 +489,9 @@ def run_events(
         )
 
 
-@router.post("/{ticket}/plan-decision", status_code=status.HTTP_202_ACCEPTED)
+@router.post(
+    "/{ticket}/plan-decision", status_code=status.HTTP_202_ACCEPTED, dependencies=[DECISION_LIMIT]
+)
 def decide_plan(
     ticket: Annotated[str, Path(pattern=f"^{TICKET_KEY.pattern}$")],
     body: PlanDecision,
@@ -520,6 +520,6 @@ def _visible(session: Session, user_id: int, project_id: int | None) -> tuple[in
     settings = get_settings()
     demo = demo_project_id(session, settings)
     wanted = project_id or demo
-    if wanted is None or wanted not in visible_project_ids(session, settings, user_id):
+    if wanted is None or wanted not in visible_project_ids(session, user_id, demo):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "no such project")
     return wanted, wanted == demo

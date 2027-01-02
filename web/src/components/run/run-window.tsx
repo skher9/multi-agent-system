@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { feedItem, type FeedItem } from "@/lib/runs/feed";
 import { stagesFrom } from "@/lib/runs/stages";
 import { testsFrom } from "@/lib/runs/tests";
-import type { RunView } from "@/lib/runs/types";
+import type { RunEvent, RunView } from "@/lib/runs/types";
 
 import { Button } from "@/components/button";
 import { Card } from "@/components/ui/card";
@@ -22,6 +22,15 @@ import { TestingPanel } from "./testing-panel";
 const MIN_STEP_MS = 250;
 const MAX_STEP_MS = 1400;
 const SPEEDUP = 20;
+
+// Each event's feed item, made once: the window re-renders on every stagger step and
+// every poll, and the events themselves never change once they've arrived
+const itemCache = new WeakMap<RunEvent, FeedItem | null>();
+
+function itemFor(event: RunEvent): FeedItem | null {
+  if (!itemCache.has(event)) itemCache.set(event, feedItem(event));
+  return itemCache.get(event) ?? null;
+}
 
 function delayBefore(run: RunView, index: number): number {
   const event = run.events[index];
@@ -71,7 +80,7 @@ export function RunWindow({
   const events = useMemo(() => run.events.slice(0, shown), [run, shown]);
   const stages = useMemo(() => stagesFrom(events), [events]);
   const items = useMemo(
-    () => events.map(feedItem).filter((item): item is FeedItem => item !== null),
+    () => events.map(itemFor).filter((item): item is FeedItem => item !== null),
     [events],
   );
   const tests = useMemo(() => testsFrom(events), [events]);

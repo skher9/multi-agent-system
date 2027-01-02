@@ -4,6 +4,10 @@ Service code (db/, services/) knows nothing about the API. These small wrappers
 translate "keys missing" into NotConfiguredError and call the service's own ping.
 """
 
+from functools import lru_cache
+
+import redis
+
 from api.config import Settings
 from api.health import CheckFn, NotConfiguredError
 from db import session as db_session
@@ -12,6 +16,9 @@ from services.github import GitHubClient
 from services.jira import JiraClient
 from services.openrouter import OpenRouterClient
 from services.r2 import R2Credentials, R2Storage
+from workers.heartbeat import HEARTBEAT_KEY
+
+CELERY_QUEUE = "celery"  # Celery's default queue: a Redis list of waiting jobs
 
 
 def check_database(settings: Settings) -> None:
@@ -33,7 +40,7 @@ def r2_from_settings(settings: Settings) -> R2Storage:
         and settings.r2_bucket
     ):
         raise NotConfiguredError("R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET")
-    return R2Storage(
+    return _r2(
         R2Credentials(
             account_id=settings.r2_account_id,
             access_key_id=settings.r2_access_key_id.get_secret_value(),
@@ -41,6 +48,13 @@ def r2_from_settings(settings: Settings) -> R2Storage:
             bucket=settings.r2_bucket,
         )
     )
+
+
+@lru_cache(maxsize=4)
+def _r2(creds: R2Credentials) -> R2Storage:
+    """One client per process and credentials: building a boto3 client costs ~50 ms and
+    real memory, and the recordings route asks for one on every video request."""
+    return R2Storage(creds)
 
 
 def check_r2(settings: Settings) -> None:
@@ -79,6 +93,24 @@ def check_jira(settings: Settings) -> None:
         client.close()
 
 
+# More runs waiting than this: the worker is stuck or far behind (two run at a time)
+QUEUE_ALERT = 10
+
+
+def check_worker(settings: Settings) -> None:
+    """A worker is alive (its heartbeat, workers/heartbeat.py) and keeping up with the
+    queue. An error here means queued runs aren't starting."""
+    client = redis.Redis.from_url(settings.redis_url, socket_connect_timeout=3, socket_timeout=3)
+    try:
+        if client.get(HEARTBEAT_KEY) is None:
+            raise RuntimeError("no worker heartbeat: queued runs won't start")
+        waiting = client.llen(CELERY_QUEUE)
+    finally:
+        client.close()
+    if isinstance(waiting, int) and waiting > QUEUE_ALERT:
+        raise RuntimeError(f"{waiting} jobs waiting in the queue")
+
+
 CHECKS: dict[str, CheckFn] = {
     "database": check_database,
     "redis": check_redis,
@@ -86,4 +118,5 @@ CHECKS: dict[str, CheckFn] = {
     "github": check_github,
     "openrouter": check_openrouter,
     "jira": check_jira,
+    "worker": check_worker,
 }

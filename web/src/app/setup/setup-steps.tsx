@@ -1,7 +1,8 @@
 "use client";
 
 import { ButtonLink } from "@/components/button";
-import { OwnProject, type OwnProjectState } from "@/components/own-project";
+import { OwnProject } from "@/components/own-project";
+import type { OwnProjectState } from "@/lib/account/account";
 
 /** Jira, then GitHub, then a way back to the dashboard once both are in. */
 export function SetupSteps() {

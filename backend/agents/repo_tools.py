@@ -42,6 +42,7 @@ MAX_READ_LINES = 400
 MAX_OUTPUT_LINES = 80  # long command output is cut to its last lines, where errors usually are
 COMMAND_TIMEOUT_SECONDS = 5 * 60
 E2E_TIMEOUT_SECONDS = 12 * 60  # a production build, a server start, then a browser
+TIMED_OUT = -1  # the exit code _sandbox reports for a command that ran out of time
 E2E = "pnpm test:e2e"
 # Inside node_modules: ignored by git, so the report never ends up in a commit.
 TEST_REPORT = "node_modules/.cache/vitest-report.json"
@@ -555,11 +556,12 @@ class RepoTools:
             return False
         return isinstance(scripts, dict) and "build" in scripts
 
-    def run_checks(self, *, build: bool = False) -> list[str]:
+    def run_checks(self, *, build: bool = False, only: tuple[str, ...] = ()) -> list[str]:
         """Run every check in CHECKS; return the failures with their output (empty: all pass).
-        build=True (the gate) also builds the app, if the repo has a build script."""
+        build=True (the gate) also builds the app, if the repo has a build script.
+        only: just these checks (e.g. QA's tests need lint and typecheck, not unit tests)."""
         failures = []
-        checks = dict(CHECKS)
+        checks = {name: CHECKS[name] for name in only} if only else dict(CHECKS)
         if build and self.has_build_script():
             checks[BUILD_CHECK[0]] = BUILD_CHECK[1]
         for name, command in checks.items():
@@ -587,8 +589,10 @@ class RepoTools:
             )
         finally:
             config.unlink(missing_ok=True)
-        if exit_code != 0 and not (record_to / recordings.REPORT).is_file():
-            # No report: our config broke the run (e.g. an older Playwright). Run it plain
+        timed_out = exit_code == TIMED_OUT
+        if not timed_out and exit_code != 0 and not (record_to / recordings.REPORT).is_file():
+            # No report: our config broke the run (e.g. an older Playwright). Run it plain.
+            # Not after a timeout: that was the tests, and a plain run would wait as long
             return self._sandbox(E2E, timeout_seconds=E2E_TIMEOUT_SECONDS, label="browser tests")
         return exit_code, recordings.agent_output(output, record_to)
 
@@ -616,7 +620,7 @@ class RepoTools:
                 # command gets a fresh box, so the packages must be installed again
                 self._installed = False
                 self._ws.installed_lock = ""
-            return -1, f"timed out after {timeout_seconds // 60} minutes"
+            return TIMED_OUT, f"timed out after {timeout_seconds // 60} minutes"
         return result.exit_code, clean_output(result.stdout + result.stderr)
 
 

@@ -17,20 +17,29 @@ scripts/deploy-backend.sh            # add --sandbox when the sandbox image must
 scripts/deploy-backend.sh --no-worker  # API-only change: runs going on keep going
 ```
 
-The script refuses to run from anything but an up-to-date, clean `main`, then:
+The script refuses to run from anything but an up-to-date, clean `main` (untracked files
+too: `railway up` uploads the folder, and `backend/.railwayignore` keeps `.env` and tests
+out), then:
 
 1. refuses while a run is going on, unless `--no-worker` (or `--force`): redeploying the
    worker stops its runs;
-2. rebuilds the sandbox image (only with `--sandbox`);
+2. with `--sandbox`: builds a new sandbox image named after the commit
+   (`mas-sandbox-<sha>`) and points the worker's `E2B_TEMPLATE` at it, so runs already
+   going keep the image they started on;
 3. migrates the production database;
 4. uploads `backend/` to Railway and deploys the API and the worker;
-5. waits for them, then checks `/health`.
+5. waits for this commit's deployment of each (20 minutes at most), then checks `/health`,
+   which includes the worker's heartbeat.
 
 **Runs during a worker redeploy:** the old worker gets a shutdown signal, marks its runs
 "interrupted" and puts their jobs back on the queue; the new worker resumes each from its
 last finished step. For that the old worker needs a few seconds before it is killed: set
 the Railway variable `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=30` on the `worker` service
 (the worker's own grace period is 20 s, `worker_soft_shutdown_timeout`).
+
+Both services log JSON (`LOG_FORMAT=json`): each line names its run (`ticket`,
+`feature_id`, `agent_run_id`), so `railway logs --service worker --json` can be filtered
+to one run.
 
 **Railway setup:** project `agent-dev-team`, region Southeast Asia (next to the Neon
 database in Singapore), services `api` (public domain), `worker` (start command
@@ -39,6 +48,14 @@ in and linked from `backend/`: `cd backend && railway login && railway link`.
 
 **Why this order:** new code expects the new database tables. Deploying code before its
 migration breaks the requests that use them until the migration runs.
+
+**Migrations must work with the code already running** (expand, then contract): for a
+minute the old API and worker run against the new schema. Add columns nullable or with a
+server default, add tables and indexes freely; drop or rename a column only in a later
+deploy, after no running code reads it. Every migration waits at most 5 s for a lock
+(`alembic/env.py`) and then fails instead of stalling the site: just run it again. On
+main, migrations use `DATABASE_URL_DIRECT` (Neon's direct endpoint) when it is set in
+`backend/.env`.
 
 ## When something goes wrong
 

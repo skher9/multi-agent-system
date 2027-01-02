@@ -4,6 +4,9 @@ Every command must name its target, so main is never migrated by accident:
 
     uv run alembic -x target=test upgrade head   # Neon test branch (DATABASE_URL_TEST)
     uv run alembic -x target=main upgrade head   # Neon main branch (DATABASE_URL), after review
+
+target=main uses DATABASE_URL_DIRECT when it is set: Neon's direct (unpooled) endpoint.
+Through the PgBouncer pooler, a migration's session settings and locks may not behave.
 """
 
 from logging.config import fileConfig
@@ -25,6 +28,10 @@ if config.config_file_name is not None:
 target_metadata = Base.metadata
 
 TARGETS = ("test", "main")
+# A migration waits at most this long for a table lock, then fails (run it again later)
+# instead of queueing behind a long query while every request on that table queues behind
+# it: a stalled ALTER TABLE takes the whole site down with it.
+LOCK_TIMEOUT = "SET LOCAL lock_timeout = '5s'"
 
 
 def database_url() -> str:
@@ -33,7 +40,10 @@ def database_url() -> str:
         raise SystemExit("Pass the database explicitly: alembic -x target=test|main <command>")
 
     settings = get_settings()
-    secret = settings.database_url_test if target == "test" else settings.database_url
+    if target == "test":
+        secret = settings.database_url_test
+    else:
+        secret = settings.database_url_direct or settings.database_url
     if secret is None:
         name = "DATABASE_URL_TEST" if target == "test" else "DATABASE_URL"
         raise SystemExit(f"{name} is not set in backend/.env")
@@ -57,6 +67,7 @@ def run_migrations_offline() -> None:
         include_name=include_name,
     )
     with context.begin_transaction():
+        context.execute(LOCK_TIMEOUT)
         context.run_migrations()
 
 
@@ -73,6 +84,7 @@ def run_migrations_online() -> None:
             include_name=include_name,
         )
         with context.begin_transaction():
+            context.execute(LOCK_TIMEOUT)
             context.run_migrations()
 
 

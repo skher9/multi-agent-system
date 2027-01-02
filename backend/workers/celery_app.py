@@ -6,9 +6,14 @@ Redis plays two roles: the broker (queue of jobs waiting) and the result
 backend (where a finished job's return value is kept for a while).
 """
 
-from celery import Celery
+from typing import Any
+
+import redis
+from celery import Celery, signals
 
 from api.config import get_settings
+from services import logs
+from workers import heartbeat
 
 settings = get_settings()
 
@@ -43,9 +48,38 @@ celery_app.conf.update(
     # Celery's hard time limits only work with prefork, so the run deadline is our own
     # (runner.Lease, checked at every event).
     worker_pool="threads",
+    # Two runs at a time, whatever the host's CPU count (Celery's default): each run holds
+    # a repo clone, a sandbox and model calls, and a launch burst must queue, not pile up.
+    worker_concurrency=2,
     # Agent jobs are long: each worker takes one job at a time
     # instead of reserving a batch it can't start yet.
     worker_prefetch_multiplier=1,
     result_expires=3600,  # keep results for 1 hour
     broker_connection_retry_on_startup=True,
 )
+
+
+@signals.setup_logging.connect
+def _logging(**_: Any) -> None:
+    """Our log format (services/logs.py) instead of Celery's own."""
+    logs.configure(settings.log_format)
+
+
+@signals.task_prerun.connect
+def _task_fields(task_id: str | None = None, args: Any = None, **_: Any) -> None:
+    logs.clear_fields()
+    first = args[0] if args else None
+    logs.set_fields(task_id=task_id, **({"ticket": first} if isinstance(first, str) else {}))
+
+
+@signals.task_postrun.connect
+def _clear_fields(**_: Any) -> None:
+    logs.clear_fields()
+
+
+@signals.worker_ready.connect
+def _start_heartbeat(**_: Any) -> None:
+    heartbeat.start(
+        redis.Redis.from_url(settings.redis_url, socket_timeout=5),
+        lambda job: celery_app.send_task(job),
+    )

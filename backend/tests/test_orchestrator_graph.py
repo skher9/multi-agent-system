@@ -20,7 +20,15 @@ from agents.qa import QaReport
 from agents.reviewer import Review
 from agents.ticket_reader import TicketSpec
 from llm_router.router import LlmRouter
-from orchestrator.graph import MAX_REVISIONS, PipelineStop, RunContext, build_graph
+from orchestrator.graph import (
+    FIX_CHECKS_NOTE,
+    MAX_FIXES,
+    MAX_REVISIONS,
+    PipelineStop,
+    RunContext,
+    build_graph,
+    recount_crashed_fix,
+)
 from services.jira import JiraClient
 from services.openrouter import OpenRouterClient
 from tests.test_planner import GOOD_PLAN
@@ -89,6 +97,7 @@ class Fakes:
         self._dev_problem = dev_problem
         self._fix_problem = fix_problem
         self.pr_comments: list[str] = []
+        self.relabelled: list[tuple[str, Any]] = []  # (path, body) of label changes
         self._verify_problem = verify_problem
         self._qa_bugs = list(qa_bugs)
 
@@ -102,6 +111,9 @@ class Fakes:
             if request.url.path == "/rest/api/3/issue":
                 self.subtasks.append(json.loads(request.content)["fields"])
                 return httpx2.Response(201, json={"key": f"KAN-{10 + len(self.subtasks)}"})
+            if request.method == "PUT":
+                self.relabelled.append((request.url.path, json.loads(request.content)))
+                return httpx2.Response(204 if "KAN-52" not in request.url.path else 500)
             if request.method == "POST":
                 if self._fail_posts > 0:
                     self._fail_posts -= 1
@@ -169,9 +181,17 @@ class Fakes:
         return Review.model_validate(self._reviews.pop(0))
 
     def _make_fix(
-        self, key: str, spec: TicketSpec, plan: Plan, review: Review, branch: str, run_id: int
+        self,
+        key: str,
+        spec: TicketSpec,
+        plan: Plan,
+        review: Review,
+        branch: str,
+        run_id: int,
+        base: str,
     ) -> tuple[DevResult, str]:
         assert review.issues[0].problem == "No thanks"
+        assert base == "abc123"  # the gate checks the fix since the planned commit
         self.fixed.append(branch)
         dev = DevResult(summary="Added thanks", changed_files=[], problem=self._fix_problem)
         return dev, f"fix{len(self.fixed)}"
@@ -214,7 +234,7 @@ def test_ready_ticket_is_planned_split_into_subtasks_then_developed() -> None:
     fakes = Fakes(READY)
     assert nodes_visited(fakes) == [
         "fetch_ticket", "read_ticket", "plan", "create_subtasks", "develop", "verify", "open_pr",
-        "review", "post_review",
+        "link_pr", "review", "post_review",
     ]  # fmt: skip
     assert fakes.agent_runs == ["ticket_reader", "planner", "developer", "reviewer"]
     # The developer built the plan on the commit the planner looked at
@@ -271,6 +291,26 @@ def test_existing_subtasks_are_reused_not_duplicated() -> None:
     assert fakes.subtasks == []
 
 
+def test_subtasks_the_plan_dropped_are_marked_stale() -> None:
+    fakes = Fakes(READY, existing_subtasks=("[FE] Contact page", "[BE] Old idea", "[BE] Gone"))
+    final = build_graph().invoke({"ticket_key": "KAN-4"}, context=fakes.context)
+    assert final["subtask_keys"] == ["KAN-50"]
+    swap = {"update": {"labels": [{"remove": "mas-agent"}, {"add": "mas-agent-stale"}]}}
+    assert fakes.relabelled == [
+        ("/rest/api/3/issue/KAN-51", swap),
+        ("/rest/api/3/issue/KAN-52", swap),  # failed (HTTP 500): logged, the run goes on
+    ]
+
+
+def test_same_titled_subtasks_each_get_their_own() -> None:
+    [first] = GOOD_PLAN["subtasks"]
+    halves = [{**first, "files": first["files"][:1]}, {**first, "files": first["files"][1:]}]
+    fakes = Fakes(READY, plan={**GOOD_PLAN, "subtasks": halves})
+    final = build_graph().invoke({"ticket_key": "KAN-4"}, context=fakes.context)
+    assert [s["summary"] for s in fakes.subtasks] == ["[FE] Contact page", "[FE] Contact page (2)"]
+    assert final["subtask_keys"] == ["KAN-11", "KAN-12"]
+
+
 def test_blocked_ticket_gets_questions_posted_and_stops() -> None:
     fakes = Fakes(BLOCKED)
     assert nodes_visited(fakes) == ["fetch_ticket", "read_ticket", "post_questions"]
@@ -314,6 +354,61 @@ def test_a_crashed_run_resumes_without_redoing_finished_nodes() -> None:
     assert len(fakes.comments) == 1
 
 
+def test_rerun_does_not_repost_the_pr_link() -> None:
+    """The PR and its Jira link are separate nodes: a failed link resumes at the link
+    (the PR isn't opened again), and the link is posted once."""
+    fakes = Fakes(READY, fail_posts=1)  # the PR link is the run's first comment
+    opened: list[str] = []
+    open_pr = fakes.context.open_pr
+
+    def counting_open_pr(branch: str, title: str, body: str) -> tuple[int, str]:
+        opened.append(branch)
+        return open_pr(branch, title, body)
+
+    context = replace(fakes.context, open_pr=counting_open_pr)
+    graph = build_graph(checkpointer=InMemorySaver())
+    config: RunnableConfig = {"configurable": {"thread_id": "run-pr"}}
+    with pytest.raises(httpx2.HTTPStatusError):
+        graph.invoke({"ticket_key": "KAN-4"}, config, context=context)
+    assert graph.get_state(config).next == ("link_pr",)
+
+    final = graph.invoke(None, config, context=context)
+
+    assert final["outcome"] == "ready_to_merge"
+    assert opened == ["agent/KAN-4"]
+    [link] = fakes.comments
+    assert "pull/7" in json.dumps(link)
+
+
+def test_fix_redone_after_a_crash_counts_against_max_fixes() -> None:
+    """Every fix try may push, so every try counts: fixes crashing after their push end
+    at MAX_FIXES pushes, not one more per crash."""
+    fakes = Fakes(READY, reviews=(CHANGES, CHANGES))
+    graph = build_graph(checkpointer=InMemorySaver())
+    config: RunnableConfig = {"configurable": {"thread_id": "run-fix"}}
+    make_fix = fakes.context.make_fix
+
+    def crashing_fix(*args: Any) -> tuple[DevResult, str]:
+        make_fix(*args)  # pushed...
+        raise RuntimeError("worker died")  # ...then the worker died
+
+    context = replace(fakes.context, make_fix=crashing_fix)
+    with pytest.raises(RuntimeError):
+        graph.invoke({"ticket_key": "KAN-4"}, config, context=context)
+    for _ in range(MAX_FIXES - 1):
+        recount_crashed_fix(graph, config)
+        with pytest.raises(RuntimeError):
+            graph.invoke(None, config, context=context)
+
+    recount_crashed_fix(graph, config)
+    final = graph.invoke(None, config, context=context)
+
+    assert len(fakes.fixed) == MAX_FIXES  # pushes
+    assert final["fixes"] == MAX_FIXES
+    assert final["outcome"] == "needs_human"  # out of rounds: the last review is posted
+    assert len(fakes.pr_comments) == 1
+
+
 def test_approved_review_is_posted_on_the_pr() -> None:
     fakes = Fakes(READY)
     build_graph().invoke({"ticket_key": "KAN-4"}, context=fakes.context)
@@ -335,7 +430,9 @@ def test_a_human_takes_over_after_two_fix_rounds() -> None:
     graph = build_graph()
     updates = graph.stream({"ticket_key": "KAN-4"}, context=fakes.context, stream_mode="updates")
     visited = [node for update in updates for node in update]
-    assert visited[-6:] == ["review", "fix", "review", "fix", "review", "post_review"]
+    assert visited[-8:] == [
+        "review", "count_fix", "fix", "review", "count_fix", "fix", "review", "post_review",
+    ]  # fmt: skip
     [comment] = fakes.pr_comments
     assert "Review 3: 🔧 Changes needed" in comment
     assert "**`src/app/contact/page.tsx`**: No thanks" in comment
@@ -346,7 +443,9 @@ def test_reviewer_gets_only_summaries_and_the_previous_review() -> None:
     build_graph().invoke({"ticket_key": "KAN-4"}, context=fakes.context)
     (first_summary, first_previous), (second_summary, second_previous) = fakes.review_inputs
     assert (first_summary, first_previous) == ("Added the contact page", None)
-    assert second_summary == "Added the contact page\n\nLatest fixes:\nAdded thanks"
+    assert second_summary == (
+        f"Added the contact page\n\nLatest fixes:\nAdded thanks\n\n{FIX_CHECKS_NOTE}"
+    )  # round 2 knows the gate ran again, and that the browser tests didn't
     assert second_previous is not None and second_previous.issues[0].problem == "No thanks"
 
 
@@ -497,3 +596,26 @@ def test_the_plan_comment_links_to_the_run_page() -> None:
     assert "reject it on the run's page: https://site.example/runs/KAN-4" in json.dumps(
         fakes.comments[-1]
     )
+
+
+def test_a_crashed_run_resumes_in_strict_msgpack_mode() -> None:
+    """The checkpointer loads only plain data: a whole run's state round-trips through it,
+    and a checkpoint naming some other Python type isn't imported and called."""
+    from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
+
+    from orchestrator.checkpoints import strict_serde
+
+    fakes = Fakes(READY, fail_posts=1)
+    graph = build_graph(checkpointer=InMemorySaver(serde=strict_serde()))
+    config: RunnableConfig = {"configurable": {"thread_id": "strict"}}
+    with pytest.raises(httpx2.HTTPStatusError):
+        graph.invoke({"ticket_key": "KAN-4"}, config, context=fakes.context)
+    final = graph.invoke(None, config, context=fakes.context)
+    assert final["outcome"] == "ready_to_merge"
+    assert fakes.model_calls == 1
+
+    from agents.quality import QualityFindings  # any importable class stands in for one
+
+    planted = JsonPlusSerializer().dumps_typed(QualityFindings(ran=True))
+    assert JsonPlusSerializer().loads_typed(planted) == QualityFindings(ran=True)  # permissive
+    assert not isinstance(strict_serde().loads_typed(planted), QualityFindings)

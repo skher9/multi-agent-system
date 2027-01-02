@@ -12,6 +12,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@vercel/functions": "4.0.4",
     "better-auth": "1.7.26",
     "next": "16.4.6",
     "nodemailer": "10.6.0",

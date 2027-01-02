@@ -267,3 +267,48 @@ def test_every_folder_the_pipeline_mounts_is_made_by_the_image() -> None:
 def test_network_options_block_public_traffic() -> None:
     for mode in ("none", sandbox.NETWORK):
         assert sandbox_e2b.network_options(mode)["network"]["allow_public_traffic"] is False
+
+
+class FakeMeter:
+    def __init__(self, over: bool = False) -> None:
+        self.over = over
+        self.rows: dict[int, float] = {}
+
+    def check(self) -> None:
+        if self.over:
+            raise RuntimeError("daily sandbox time used")
+
+    def started(self, seconds: float) -> int:
+        self.rows[len(self.rows) + 1] = seconds
+        return len(self.rows)
+
+    def ran(self, usage_id: int, seconds: float) -> None:
+        self.rows[usage_id] = seconds
+
+
+def use_metered(boxes: list[FakeBox], meter: FakeMeter) -> None:
+    use_fake(boxes, lambda box: FakeResult())
+    assert sandbox_e2b._config is not None
+    sandbox_e2b._config.meter = meter
+
+
+def test_sandbox_time_is_booked_at_start_and_corrected_at_close(
+    boxes: list[FakeBox], tmp_path: Path
+) -> None:
+    """Booked as if it lives its whole timeout (a crash still counts), then the real time."""
+    meter = FakeMeter()
+    use_metered(boxes, meter)
+    workspace = repo(tmp_path)
+    run(workspace)
+    assert meter.rows[1] >= sandbox_e2b.IDLE_SECONDS
+    sandbox.run(["pnpm", "build"], workspace, SandboxLimits(timeout_seconds=30 * 60), (".git",))
+    assert meter.rows[1] >= 31 * 60  # a longer command extends the booking
+    sandbox_e2b.close(workspace)
+    assert meter.rows[1] < 60  # the fake sandbox lived well under a minute
+
+
+def test_no_new_sandbox_past_the_daily_minutes(boxes: list[FakeBox], tmp_path: Path) -> None:
+    use_metered(boxes, FakeMeter(over=True))
+    with pytest.raises(RuntimeError, match="daily sandbox time"):
+        run(repo(tmp_path))
+    assert boxes == []

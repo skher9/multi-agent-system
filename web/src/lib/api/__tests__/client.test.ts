@@ -27,4 +27,19 @@ describe("apiToken", () => {
     clearApiToken(); // what sign-out, sign-in and account delete do
     expect(await apiToken()).toBe("bob");
   });
+
+  it("shares one fetch between calls made together", async () => {
+    const fetchMock = serveTokens("only");
+    const tokens = await Promise.all([apiToken(), apiToken(), apiToken()]);
+    expect(tokens).toEqual(["only", "only", "only"]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("never keeps a token fetched for someone who signed out meanwhile", async () => {
+    serveTokens("alice", "bob");
+    const inFlight = apiToken();
+    clearApiToken();
+    expect(await inFlight).toBeNull();
+    expect(await apiToken()).toBe("bob");
+  });
 });
