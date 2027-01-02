@@ -127,7 +127,7 @@
   border-bottom: 1.5px dashed color-mix(in oklab, var(--color-ink) 20%, transparent);
 }
 @utility rule-divide {
-  & > :not(:last-child) {
+  :where(& > :not(:last-child)) {
     border-bottom: 1.5px dashed color-mix(in oklab, var(--color-ink) 20%, transparent);
   }
 }

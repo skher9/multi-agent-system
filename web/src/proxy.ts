@@ -1,8 +1,8 @@
 /**
  * Optimistic login check (Next.js auth guide): runs before a protected page and sends
  * visitors with no session cookie straight to /login (coming back here afterwards),
- * instead of loading the page frame first. It only looks for the cookie; the real check is still verifySession() in the
- * page, which asks the database.
+ * instead of loading the page frame first. It only looks for the cookie; the real check
+ * is still verifySession() in the page, which asks the database.
  */
 import { getSessionCookie } from "better-auth/cookies";
 import { NextResponse, type NextRequest } from "next/server";

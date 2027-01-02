@@ -23,8 +23,11 @@ describe("MobileMenu", () => {
     expect(button.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByRole("link", { name: "Watch a run" })).toBeTruthy();
 
+    await user.tab(); // onto the first link
+    expect(document.activeElement?.textContent).toBe("How it works");
     await user.keyboard("{Escape}");
     expect(button.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(button); // not lost to the page
   });
 
   it("closes once a link is picked", async () => {

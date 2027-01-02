@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState, type KeyboardEvent } from "react";
+import { useId, useRef, useState, type KeyboardEvent } from "react";
 
 import { NavPill, pillClass } from "@/components/ui/nav-pill";
 
@@ -9,14 +9,18 @@ import { NavPill, pillClass } from "@/components/ui/nav-pill";
 export function MobileMenu({ links }: { links: { href: string; label: string }[] }) {
   const [open, setOpen] = useState(false);
   const id = useId();
+  const button = useRef<HTMLButtonElement>(null);
 
   function onKeyDown(event: KeyboardEvent) {
-    if (event.key === "Escape") setOpen(false);
+    if (event.key !== "Escape" || !open) return;
+    button.current?.focus(); // focus may be on a link about to hide: keep the place
+    setOpen(false);
   }
 
   return (
     <div className="relative md:hidden" onKeyDown={onKeyDown}>
       <button
+        ref={button}
         type="button"
         aria-expanded={open}
         aria-controls={id}
