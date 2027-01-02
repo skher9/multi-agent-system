@@ -2,6 +2,7 @@
 
     cd backend && uv run python -m experiments.bench                  # every ticket
     uv run python -m experiments.bench --round base-1 footer vague    # some, named round
+    uv run python -m experiments.bench --round cmp-1 --trials 3       # rounds cmp-1-t1..t3
 
 SPENDS REAL MODEL CREDITS (each ticket stops at the ₹50 story budget). Everything else
 is local and fake, so nothing real is touched:
@@ -11,6 +12,11 @@ is local and fake, so nothing real is touched:
 - sandbox: local Docker (needs `docker compose up -d` and the mas-sandbox image)
 - QA is off: this measures the reader, planner, developer and reviewer. With --qa it is
   on, and its test recordings go to R2 behind PUBLIC_API_URL (real, watchable links)
+
+Comparable rounds: the playground is pinned (PLAYGROUND_SHA), the provider each call
+went to is recorded, and --provider/--temperature/--seed fix what OpenRouter may vary.
+Models vary between calls even so: --trials 3 runs each ticket three times (one round
+per trial), and only a ticket that passes every trial counts (pass^k).
 
 Then: `uv run python -m experiments.report <round>`.
 """
@@ -36,12 +42,16 @@ from orchestrator.records import ensure_project
 from orchestrator.runner import Pipeline, run_ticket
 from services.github import PullRequest
 from services.jira import JiraTicket
-from services.openrouter import OpenRouterClient
+from services.openrouter import ChatResponse, OpenRouterClient
 from services.r2 import R2Storage
 
 HERE = Path(__file__).resolve().parent
 WORK = HERE / ".work"  # gitignored: the local repo copy, code graphs, round results
 PLAYGROUND = "https://github.com/skher9/agent-playground.git"
+# The playground commit every round starts from: the baseline of the published results.
+# Upstream main moves on (fa50f0e by 2027-01); a round on another commit isn't comparable.
+# Bump it deliberately, and rerun the baseline round with it.
+PLAYGROUND_SHA = "f7789cac1971d1ccac894376e60af01633eb24ee"
 PROJECT_KEY = "BENCH"
 
 logger = logging.getLogger("bench")
@@ -129,15 +139,32 @@ class LocalStorage:
         return (self.folder / key).read_bytes()
 
 
+class RecordingClient(OpenRouterClient):
+    """Notes which model and provider answered each call, for the round's result."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.answered: dict[str, int] = {}  # "model @ provider" -> calls
+
+    def chat(self, *args: Any, **kwargs: Any) -> ChatResponse:
+        response = super().chat(*args, **kwargs)
+        key = f"{response.model} @ {response.provider or 'unknown'}"
+        self.answered[key] = self.answered.get(key, 0) + 1
+        return response
+
+
+def _git(*args: str) -> None:
+    subprocess.run(["git", *args], check=True)  # noqa: S603, S607
+
+
 def local_repo() -> Path:
-    """A bare copy of the playground's main branch; each round starts from it fresh."""
+    """A bare copy of the playground with main at PLAYGROUND_SHA; rounds start from it."""
     bare = WORK / "playground.git"
     if not bare.exists():
         WORK.mkdir(parents=True, exist_ok=True)
-        subprocess.run(  # noqa: S603
-            ["git", "clone", "--quiet", "--bare", PLAYGROUND, str(bare)],  # noqa: S607
-            check=True,
-        )
+        _git("clone", "--quiet", "--bare", PLAYGROUND, str(bare))
+    _git("-C", str(bare), "cat-file", "-e", f"{PLAYGROUND_SHA}^{{commit}}")
+    _git("-C", str(bare), "update-ref", "refs/heads/main", PLAYGROUND_SHA)
     return bare
 
 
@@ -165,12 +192,34 @@ def main() -> None:
     parser.add_argument(
         "--qa", action="store_true", help="run QA too, with recordings uploaded to R2"
     )
+    parser.add_argument(
+        "--trials", type=int, default=1, help="rounds of every ticket (pass^k); 3 to compare"
+    )
+    parser.add_argument(
+        "--provider",
+        help="comma-separated OpenRouter provider order, no fallbacks, e.g. DeepInfra,Novita",
+    )
+    parser.add_argument("--temperature", type=float, help="where the model honours it")
+    parser.add_argument("--seed", type=int, help="where the provider honours it")
     parser.add_argument("only", nargs="*", help="ticket ids from tickets.json (default: all)")
     args = parser.parse_args()
+    if args.model:
+        # One model means one model: routing would still send strong calls (every review)
+        # to the strong model, and the round would credit --model for them
+        args.no_routing = True
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
     logging.getLogger("httpx2").setLevel(logging.WARNING)
     logging.getLogger("httpx").setLevel(logging.WARNING)
+    names = (
+        [args.round]
+        if args.trials == 1
+        else [f"{args.round}-t{n}" for n in range(1, args.trials + 1)]
+    )
+    for name in names:
+        run_round(args, name)
 
+
+def run_round(args: argparse.Namespace, round_name: str) -> None:
     settings = get_settings()
     if settings.database_url_test is None or settings.openrouter_api_key is None:
         raise SystemExit("Needs DATABASE_URL_TEST and OPENROUTER_API_KEY in backend/.env")
@@ -191,15 +240,26 @@ def main() -> None:
             for t in tickets
         }
     )
-    repo = fresh_round_repo(args.round)
+    repo = fresh_round_repo(round_name)
     project_id = ensure_project(
         factory,
-        owner_email=f"bench-{args.round}@local",
+        owner_email=f"bench-{round_name}@local",
         name="agent-playground",
         repo_url=str(repo),
     )
+    provider = (
+        {"order": args.provider.split(","), "allow_fallbacks": False} if args.provider else None
+    )
+    sampling = {
+        k: v
+        for k, v in {"temperature": args.temperature, "seed": args.seed}.items()
+        if v is not None
+    }
+    client = RecordingClient(
+        settings.openrouter_api_key.get_secret_value(), provider=provider, sampling=sampling
+    )
     router = LlmRouter(
-        OpenRouterClient(settings.openrouter_api_key.get_secret_value()),
+        client,
         db_recorder(factory),
         settings.usd_to_inr,
         db_story_spend(factory),
@@ -230,10 +290,13 @@ def main() -> None:
     )
 
     results: dict[str, Any] = {
-        "round": args.round,
+        "round": round_name,
         "project_id": project_id,
         "model": args.model or "models.py",
         "routing": not args.no_routing,
+        "playground_sha": PLAYGROUND_SHA,
+        "provider": provider or "any",
+        "sampling": sampling,
         "tickets": {},
     }
     for ticket in tickets:
@@ -252,10 +315,11 @@ def main() -> None:
         }
         logger.info("=== %s: %s", ticket["id"], outcome)
 
-    out = WORK / "rounds" / args.round / "result.json"
+    results["answered_by"] = client.answered  # every model call: which model, which provider
+    out = WORK / "rounds" / round_name / "result.json"
     out.write_text(json.dumps(results, indent=2))
     print(
-        f"\nRound {args.round} done: {out}\nNext: uv run python -m experiments.report {args.round}"
+        f"\nRound {round_name} done: {out}\nNext: uv run python -m experiments.report {round_name}"
     )
 
 

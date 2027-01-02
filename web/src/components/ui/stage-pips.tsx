@@ -28,6 +28,8 @@ export function StagePips({
           <li
             key={stage.name}
             title={stage.name}
+            aria-label={`${stage.name}: ${done ? "done" : now ? "now" : "to do"}`}
+            aria-current={now ? "step" : undefined}
             className={`h-2.5 w-6 rounded-full border-ink-line ${
               done || now ? TONE_BG[agentTone(stage.role)] : "bg-surface"
             } ${now && live ? "animate-blink" : ""}`}

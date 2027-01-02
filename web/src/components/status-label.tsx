@@ -6,7 +6,9 @@ export function StatusLabel({ run }: { run: Run }) {
   const status = statusOf(run);
   return (
     <Chip tone={status.tone}>
-      {status.live && <span aria-hidden className="size-2 animate-pulse rounded-full bg-ink" />}
+      {status.live && (
+        <span role="img" aria-label="Live" className="size-2 animate-pulse rounded-full bg-ink" />
+      )}
       {status.label}
     </Chip>
   );

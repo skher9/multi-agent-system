@@ -10,8 +10,11 @@ Each tool call is sorted into a kind, so waste is counted, not guessed:
 - config read: a config/meta file (package.json, eslint, tsconfig...) the change didn't touch
 - off-target read: a source file that isn't part of the final change
 - useful: everything else (files in the change, edits, tests, checks)
-Quality comes from tickets.json: the outcome, the files a good change touches, and the
-files it should never touch.
+Correct means the hidden acceptance tests passed (experiments/hidden.py: tests the
+agents never saw, after a production build) and no file it should never touch changed;
+the reviewer's approval is its own column, since the reviewer is one of the agents being
+measured. A round without hidden.json falls back to the old check (expected outcome and
+expected files), marked as such.
 """
 
 import argparse
@@ -88,11 +91,7 @@ def classify(calls: list[dict[str, Any]], change: set[str]) -> list[tuple[dict[s
                 kind = "repeat read"
             elif Path(path).name in CONFIG_FILES and path not in change:
                 kind = "config read"
-            elif (
-                change
-                and path not in change
-                and not path.startswith(("src/app/layout", "src/app/page"))
-            ):
+            elif change and path not in change and not path.startswith(ALWAYS_CONTEXT):
                 kind = "off-target read"
             else:
                 kind = "useful"
@@ -105,6 +104,41 @@ def classify(calls: list[dict[str, Any]], change: set[str]) -> list[tuple[dict[s
     return out
 
 
+BUILT = ("ready_to_merge", "needs_human", "in_review")
+
+
+def quality(
+    info: dict[str, Any],
+    want: dict[str, Any],
+    change: set[str],
+    fixes: int,
+    hidden: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """One ticket's quality. hidden: its hidden-test result, or None if none ran."""
+    forbidden = sorted(set(want["never"]) & change)
+    missing = sorted(set(want["touch"]) - change)
+    if want["outcome"] not in BUILT:  # a ticket that should stop before any code
+        correct: bool = info["outcome"] == want["outcome"]
+        basis = "outcome"
+    elif hidden is not None:
+        correct = info["outcome"] in BUILT and bool(hidden["passed"]) and not forbidden
+        basis = "hidden tests"
+    else:
+        correct = info["outcome"] == want["outcome"] and not missing and not forbidden
+        basis = "expected files (no hidden tests)"
+    return {
+        "correct": correct,
+        "basis": basis,
+        "hidden_passed": None if hidden is None else bool(hidden["passed"]),
+        "reviewer_approved": info["outcome"] == "ready_to_merge",
+        "outcome_ok": info["outcome"] == want["outcome"],
+        "missing": missing,
+        "forbidden_touched": forbidden,
+        "fix_rounds": fixes,
+        "files_changed": sorted(change),
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("round")
@@ -112,6 +146,8 @@ def main() -> None:
     args = parser.parse_args()
     result = json.loads((WORK / "rounds" / args.round / "result.json").read_text())
     repo = WORK / "rounds" / args.round / "repo.git"
+    hidden_file = WORK / "rounds" / args.round / "hidden.json"
+    hidden: dict[str, Any] = json.loads(hidden_file.read_text()) if hidden_file.exists() else {}
     expect = {t["id"]: t["expect"] for t in load_tickets()}
     url = get_settings().database_url_test
     if url is None:
@@ -189,15 +225,8 @@ def main() -> None:
                 totals[role]["tool_calls"] += len(kinds)
                 totals[role]["waste"] += sum(count[k] for k in WASTE)
                 totals[role]["model_calls"] += n
-            want = expect[tid]
-            quality = {
-                "outcome_ok": info["outcome"] == want["outcome"],
-                "missing": sorted(set(want["touch"]) - change),
-                "forbidden_touched": sorted(set(want["never"]) & change),
-                "fix_rounds": fixes,
-                "files_changed": sorted(change),
-            }
-            report["tickets"][tid] = {**info, "agents": agents, "quality": quality}
+            found = quality(info, expect[tid], change, fixes, hidden.get(tid))
+            report["tickets"][tid] = {**info, "agents": agents, "quality": found}
 
     print_report(report, totals)
     if args.json:
@@ -213,10 +242,15 @@ def print_report(report: dict[str, Any], totals: dict[str, Counter[str]]) -> Non
         q = t["quality"]
         cost = sum(a["cost_inr"] for a in t["agents"])
         grand += cost
-        ok = "✅" if q["outcome_ok"] and not q["missing"] and not q["forbidden_touched"] else "❌"
+        ok = "✅" if q["correct"] else "❌"
+        hidden = {None: "-", True: "✅", False: "❌"}[q["hidden_passed"]]
         print(
             f"## {ok} {tid} ({t['key']}): {t['outcome']}, ₹{cost:.2f},"
             f" {t['seconds']}s, fixes {q['fix_rounds']}"
+        )
+        print(
+            f"   correct by {q['basis']}; hidden tests {hidden};"
+            f" reviewer approved {'✅' if q['reviewer_approved'] else '❌'}"
         )
         if q["missing"] or q["forbidden_touched"]:
             print(f"   quality: missing {q['missing']} forbidden {q['forbidden_touched']}")
@@ -239,7 +273,13 @@ def print_report(report: dict[str, Any], totals: dict[str, Counter[str]]) -> Non
             f"   {role:<13} ₹{c['cost_paise'] / 100:<7.2f} model calls {c['model_calls']:<4}"
             f" tool calls {c['tool_calls']:<4} waste {c['waste']} ({share:.0f}%)"
         )
+    built = [t for t in report["tickets"].values() if t["outcome"] in BUILT]
+    built_cost = sum(a["cost_inr"] for t in built for a in t["agents"])
     print(f"\n   round total ₹{grand:.2f}")
+    if built:
+        # A round total moves with which tickets stop early; cost per built ticket doesn't
+        print(f"   per built ticket ₹{built_cost / len(built):.2f} ({len(built)} built)")
+    print(f"   at ₹{get_settings().usd_to_inr} per USD (USD_TO_INR; OpenRouter bills in USD)")
 
 
 if __name__ == "__main__":

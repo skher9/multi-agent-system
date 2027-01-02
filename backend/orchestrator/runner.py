@@ -23,7 +23,7 @@ from agents.developer import DevResult, Risk, develop_ticket
 from agents.gate import VerifyResult, run_gate
 from agents.learner import learn_rules
 from agents.loop import AgentLoopError, EventSink, ignore_events
-from agents.planner import Decision, Plan, plan_ticket
+from agents.planner import Decision, Plan
 from agents.qa import QaReport, qa_ticket
 from agents.quality import scan_code
 from agents.redact import redact
@@ -48,6 +48,7 @@ from orchestrator.graph import (
     build_graph,
     recount_crashed_fix,
 )
+from orchestrator.planning import plan_as_in_production
 from orchestrator.records import (
     agent_run,
     claim_feature,
@@ -61,7 +62,7 @@ from orchestrator.records import (
     save_rules,
     update_feature,
 )
-from orchestrator.routing import planner_tier, reviewer_tier
+from orchestrator.routing import reviewer_tier
 from services import logs
 from services.figma import FigmaClient, FigmaError
 from services.github import GitHubClient
@@ -182,7 +183,7 @@ def make_plan(
         ) as graph:
             design = load_design(pipeline, spec, workspace.path, Role.PLANNER, on_event)
             step(on_event, Role.PLANNER, "Reading the code to plan the change")
-            plan = plan_ticket(
+            plan = plan_as_in_production(
                 pipeline.router,
                 spec,
                 workspace,
@@ -191,7 +192,6 @@ def make_plan(
                 feedback=feedback,
                 rules=project_rules(pipeline.factory, pipeline.project_id),
                 on_event=on_event,
-                strong_reason=planner_tier(spec),
                 design=design,
             )
             return plan, graph.commit_sha

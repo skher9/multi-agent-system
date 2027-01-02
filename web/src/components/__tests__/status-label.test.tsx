@@ -7,15 +7,15 @@ import type { Run } from "@/lib/runs/use-runs";
 afterEach(cleanup);
 
 describe("StatusLabel", () => {
-  it("names the status in words, with a pulsing dot while the run is live", () => {
-    const { container } = render(<StatusLabel run={{ status: "running" } as Run} />);
+  it("names the status in words, marked live while the run is going", () => {
+    render(<StatusLabel run={{ status: "running" } as Run} />);
     expect(screen.getByText("Running")).toBeTruthy();
-    expect(container.querySelector(".animate-pulse")).not.toBeNull();
+    expect(screen.getByRole("img", { name: "Live" })).toBeTruthy();
   });
 
-  it("has no dot once the run has stopped", () => {
-    const { container } = render(<StatusLabel run={{ status: "ready_to_merge" } as Run} />);
+  it("is not marked live once the run has stopped", () => {
+    render(<StatusLabel run={{ status: "ready_to_merge" } as Run} />);
     expect(screen.getByText("PR ready")).toBeTruthy();
-    expect(container.querySelector(".animate-pulse")).toBeNull();
+    expect(screen.queryByRole("img", { name: "Live" })).toBeNull();
   });
 });
