@@ -20,9 +20,11 @@ describe("proxy matcher", () => {
 });
 
 describe("proxy", () => {
-  it("sends a visitor with no session cookie to /login", () => {
-    const response = proxy(new NextRequest("https://site.test/runs"));
-    expect(response.headers.get("location")).toBe("https://site.test/login");
+  it("sends a visitor with no session cookie to /login, to come back afterwards", () => {
+    const response = proxy(new NextRequest("https://site.test/runs/KAN-2?project=7"));
+    expect(response.headers.get("location")).toBe(
+      "https://site.test/login?next=%2Fruns%2FKAN-2%3Fproject%3D7",
+    );
   });
 
   it("lets a visitor with a session cookie through", () => {

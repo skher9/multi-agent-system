@@ -8,8 +8,8 @@ import type { OwnProjectState } from "@/lib/account/account";
 export function SetupSteps() {
   return (
     <div className="mt-8 space-y-6">
-      <OwnProject numbered after={(project) => <Done project={project} />} />
-      <section className="border-t-[1.5px] border-dashed border-ink/20 pt-6 text-sm text-muted">
+      <OwnProject numbered heading="h2" after={(project) => <Done project={project} />} />
+      <section className="rule-t pt-6 text-sm text-muted">
         <h2 className="font-medium text-ink">What agents can do with these</h2>
         <ul className="mt-2 list-disc space-y-1 pl-5">
           <li>Read the ticket you start a run on, comment on it, and add subtasks under it.</li>

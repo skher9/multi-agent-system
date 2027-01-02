@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 
 import { Button } from "@/components/button";
+import { LoginExpired } from "@/components/login-expired";
 import { CONTACT_EMAIL } from "@/components/legal";
 import { Card } from "@/components/ui/card";
 import { Chip } from "@/components/ui/chip";
@@ -27,6 +28,7 @@ export function StartRun() {
   const retryTitle = useSearchParams().get("title") ?? "";
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
+  const [expired, setExpired] = useState(false);
   const [demo, setDemo] = useState<Project | null>(null);
   const { project: own } = useOwnProject();
   const [choice, setChoice] = useState<"own" | "demo" | null>(null); // null = not picked yet
@@ -42,6 +44,7 @@ export function StartRun() {
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
+    setExpired(false);
     setPending(true);
     const form = new FormData(event.currentTarget);
     const figmaUrl = String(form.get("figma_url") ?? "").trim();
@@ -68,6 +71,10 @@ export function StartRun() {
         });
 
     setPending(false);
+    if (response.status === 401) {
+      setExpired(true);
+      return;
+    }
     if (!data) {
       const detail = (error as { detail?: unknown } | undefined)?.detail;
       setError(
@@ -79,9 +86,7 @@ export function StartRun() {
               : useOwn
                 ? `That doesn't look like a ticket key. Use the form ${keyHint(project)}.`
                 : "Give the change a title (5+ characters) and say what must be true when it's done (20+ characters)."
-            : response.status === 401
-              ? "Your login expired. Refresh the page and try again."
-              : "Couldn't start the run. Please try again.",
+            : "Couldn't start the run. Please try again.",
       );
       return;
     }
@@ -188,6 +193,7 @@ export function StartRun() {
           Pause for me to approve the plan
         </label>
         <FormError message={error} />
+        {expired && <LoginExpired />}
         {outOfRuns && (
           <p className="text-sm text-muted">
             You&apos;ve used your free runs. You can still watch your runs and the{" "}

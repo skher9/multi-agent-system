@@ -10,6 +10,8 @@
  * the browser asks /api/auth/token for a short-lived signed token, and the API checks
  * its signature against the public keys at /api/auth/jwks.
  */
+import "server-only";
+
 import { attachDatabasePool } from "@vercel/functions";
 import { betterAuth } from "better-auth";
 import { nextCookies } from "better-auth/next-js";

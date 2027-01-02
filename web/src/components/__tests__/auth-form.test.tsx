@@ -15,7 +15,10 @@ vi.mock("next/navigation", () => ({ useRouter: () => router }));
 
 import { AuthForm } from "@/components/auth-form";
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks();
+  window.history.replaceState(null, "", "/login");
+});
 afterEach(cleanup);
 
 async function fillAndSubmit(button: string, name?: string) {
@@ -75,6 +78,50 @@ describe("AuthForm", () => {
     expect(auth.signUp.email).toHaveBeenCalledWith(expect.objectContaining({ name: "Ada" }));
     expect(screen.getByRole("heading", { name: "Check your email" })).toBeTruthy();
     expect(router.push).not.toHaveBeenCalled();
+  });
+
+  it("keeps the email but not the password when the login fails", async () => {
+    auth.signIn.email.mockResolvedValue({ error: { message: "Invalid email or password" } });
+    render(<AuthForm mode="login" providers={[]} />);
+    await fillAndSubmit("Log in");
+    await screen.findByText("Invalid email or password");
+    expect(screen.getByLabelText<HTMLInputElement>("Email").value).toBe("ada@example.com");
+    expect(screen.getByLabelText<HTMLInputElement>("Password").value).toBe("");
+  });
+
+  it("goes back to the page that needed the login", async () => {
+    window.history.replaceState(null, "", "/login?next=%2Fruns%2FKAN-2%3Fproject%3D7");
+    auth.signIn.email.mockResolvedValue({ error: null });
+    render(<AuthForm mode="login" providers={[]} />);
+    await fillAndSubmit("Log in");
+    expect(auth.signIn.email).toHaveBeenCalledWith(
+      expect.objectContaining({ callbackURL: "/runs/KAN-2?project=7" }),
+    );
+    expect(router.push).toHaveBeenCalledWith("/runs/KAN-2?project=7");
+  });
+
+  it("ignores a next page on another site", async () => {
+    window.history.replaceState(null, "", "/login?next=%2F%2Fevil.com");
+    auth.signIn.email.mockResolvedValue({ error: null });
+    render(<AuthForm mode="login" providers={[]} />);
+    await fillAndSubmit("Log in");
+    expect(router.push).toHaveBeenCalledWith("/runs");
+  });
+
+  it("keeps the forgot-password link out of the password's name", () => {
+    render(<AuthForm mode="login" providers={[]} />);
+    expect(screen.getByLabelText("Password")).toBeTruthy(); // exact: nothing else in the label
+    expect(screen.getByRole("link", { name: "Forgot password?" })).toBeTruthy();
+  });
+
+  it("says how long a new password must be", () => {
+    render(<AuthForm mode="signup" providers={[]} />);
+    expect(screen.getByLabelText("Password").getAttribute("aria-describedby")).toBeTruthy();
+    expect(screen.getByLabelText("Password").getAttribute("minLength")).toBe("10");
+    expect(
+      document.getElementById(screen.getByLabelText("Password").getAttribute("aria-describedby")!)
+        ?.textContent,
+    ).toBe("At least 10 characters.");
   });
 
   it("shows a social provider's error", async () => {

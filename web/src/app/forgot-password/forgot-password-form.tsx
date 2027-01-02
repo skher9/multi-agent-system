@@ -1,34 +1,34 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type FormEvent } from "react";
+import { useActionState } from "react";
 
 import { AuthShell } from "@/components/auth-form";
 import { Field, FormError, INPUT } from "@/components/ui/field";
 import { Button } from "@/components/site";
 import { authClient } from "@/lib/auth-client";
 
-export function ForgotPasswordForm() {
-  const [sent, setSent] = useState(false);
-  const [error, setError] = useState("");
-  const [pending, setPending] = useState(false);
+type FormState = { sent: boolean; error: string; email: string };
 
-  async function onSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setError("");
-    setPending(true);
-    const email = String(new FormData(event.currentTarget).get("email"));
-    const { error } = await authClient.requestPasswordReset({
-      email,
-      redirectTo: "/reset-password",
-    });
-    setPending(false);
-    if (error) {
-      setError(error.message ?? "Something went wrong. Please try again.");
-      return;
-    }
-    setSent(true);
-  }
+export function ForgotPasswordForm() {
+  // The email comes back in the state, so an error leaves it typed in
+  const [state, submit, pending] = useActionState(
+    async (_: FormState, form: FormData): Promise<FormState> => {
+      const email = String(form.get("email"));
+      const { error } = await authClient.requestPasswordReset({
+        email,
+        redirectTo: "/reset-password",
+      });
+      if (error)
+        return {
+          sent: false,
+          error: error.message ?? "Something went wrong. Please try again.",
+          email,
+        };
+      return { sent: true, error: "", email };
+    },
+    { sent: false, error: "", email: "" },
+  );
 
   const back = (
     <Link href="/login" className="text-ink underline-offset-4 hover:underline">
@@ -36,7 +36,7 @@ export function ForgotPasswordForm() {
     </Link>
   );
 
-  if (sent) {
+  if (state.sent) {
     return (
       <AuthShell title="Check your email" footer={back}>
         {/* Same message whether or not the account exists, so emails can't be probed */}
@@ -50,11 +50,18 @@ export function ForgotPasswordForm() {
   return (
     <AuthShell title="Forgot your password?" footer={back}>
       <p className="mt-2 text-sm text-muted">We&apos;ll email you a link to set a new one.</p>
-      <form onSubmit={onSubmit} className="mt-6 flex flex-col gap-4">
+      <form action={submit} className="mt-6 flex flex-col gap-4">
         <Field label="Email">
-          <input name="email" type="email" required autoComplete="email" className={INPUT} />
+          <input
+            name="email"
+            type="email"
+            required
+            autoComplete="email"
+            defaultValue={state.email}
+            className={INPUT}
+          />
         </Field>
-        <FormError message={error} />
+        <FormError message={state.error} />
         <Button type="submit" disabled={pending} className="mt-2 w-full">
           {pending ? "Sending…" : "Send reset link"}
         </Button>

@@ -9,6 +9,7 @@ const search = vi.hoisted(() => ({ params: new URLSearchParams() }));
 vi.mock("@/lib/api/client", () => ({ api: { GET } }));
 vi.mock("next/navigation", () => ({
   useParams: () => ({ ticket: "KAN-1" }),
+  usePathname: () => "/runs/KAN-1",
   useSearchParams: () => search.params,
 }));
 vi.mock("@/components/run/run-window", () => ({
@@ -118,10 +119,15 @@ describe("LiveRun", () => {
   });
 
   it("stops and says so when the login expired", async () => {
+    search.params = new URLSearchParams("project=7");
     serve(status(401));
     render(<LiveRun />);
     await wait(0);
-    expect(screen.getByText("Your login expired. Refresh the page.")).toBeTruthy();
+    expect(screen.getByText(/Your login expired/)).toBeTruthy();
+    // Back to this run after logging in, query included
+    expect(screen.getByRole("link", { name: "Log in again" }).getAttribute("href")).toBe(
+      "/login?next=%2Fruns%2FKAN-1%3Fproject%3D7",
+    );
     await wait(60_000);
     expect(eventCalls()).toHaveLength(1);
   });

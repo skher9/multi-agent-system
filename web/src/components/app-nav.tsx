@@ -10,7 +10,7 @@ import { clearApiToken } from "@/lib/api/client";
 import { authClient } from "@/lib/auth-client";
 
 const LINKS = [
-  { href: "/", label: "Dashboard" },
+  { href: "/", label: "Home" },
   { href: "/runs", label: "Runs" },
   { href: "/settings", label: "Settings" },
 ];

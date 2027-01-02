@@ -20,30 +20,36 @@ export function refreshDelay(runs: Run[] | undefined): number {
 }
 
 /** The latest runs, newest first, refreshed while the tab is open (every 10 seconds
- * while a run is live, else every minute). null while loading. */
-export function useRuns(): { runs: Run[] | null; error: boolean } {
+ * while a run is live, else every minute). null while loading. `expired`: the API turned
+ * the login down, so it stops asking until the person logs in again. */
+export function useRuns(): { runs: Run[] | null; error: boolean; expired: boolean } {
   const [runs, setRuns] = useState<Run[] | null>(null);
   const [error, setError] = useState(false);
+  const [expired, setExpired] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let asking = false; // one request at a time: showing the tab again mustn't start a second loop
+    let stopped = false; // the login expired: no more asking
     async function load() {
-      if (document.hidden) return; // a hidden tab asks nothing; showing it again reloads
+      if (document.hidden || stopped) return; // a hidden tab asks nothing; showing it again reloads
       asking = true;
-      const data = await api
-        .GET("/runs")
-        .then((result) => result.data)
-        .catch(() => undefined);
+      const answer = await api.GET("/runs").catch(() => undefined);
       asking = false;
       if (cancelled) return;
+      if (answer?.response.status === 401) {
+        stopped = true;
+        setExpired(true);
+        return;
+      }
+      const data = answer?.data;
       if (data) setRuns(data);
       setError(!data);
       timer = setTimeout(load, refreshDelay(data));
     }
     function onVisibility() {
-      if (document.hidden || asking) return; // the request going on schedules the next
+      if (document.hidden || asking || stopped) return; // the request going on schedules the next
       clearTimeout(timer);
       load();
     }
@@ -56,7 +62,7 @@ export function useRuns(): { runs: Run[] | null; error: boolean } {
     };
   }, []);
 
-  return { runs, error };
+  return { runs, error, expired };
 }
 
 export type RunGroup = "needs" | "running" | "done" | "stopped";

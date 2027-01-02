@@ -9,6 +9,8 @@ import { GIVE_UP_MS, type Job, POLL_MS, backoff, jobEnded, jobNote } from "@/lib
 import type { components } from "@/lib/api/schema";
 import type { EventKind, RunEvent, RunView } from "@/lib/runs/types";
 
+import { LoginExpired } from "@/components/login-expired";
+
 import { RunWindow } from "./run-window";
 
 // After one of these, the run has stopped (for now): no need to keep asking
@@ -18,6 +20,7 @@ type State =
   | { kind: "loading" }
   | { kind: "waiting" } // started, but the worker hasn't recorded anything yet
   | { kind: "error"; message: string }
+  | { kind: "expired" } // the API no longer takes the login: asking again won't help
   | { kind: "run"; run: RunView; stopped: boolean };
 
 /** A real run, live: asks the API for new events every 2 seconds while the tab is open,
@@ -86,7 +89,7 @@ export function LiveRun() {
         showing = false;
         const status = answer?.response.status;
         if (status === 401) {
-          setState({ kind: "error", message: "Your login expired. Refresh the page." });
+          setState({ kind: "expired" });
           return;
         }
         if (status === 404) setState({ kind: "waiting" });
@@ -179,17 +182,22 @@ export function LiveRun() {
         {noteLine}
       </div>
     );
+  if (state.kind === "expired") return <LoginExpired />;
   if (state.kind === "error") return <p className="text-sm text-bad">{state.message}</p>;
   return (
     <div className="space-y-3">
       <p className="flex items-center gap-2 text-sm text-muted">
-        {state.stopped ? (
-          <>Run stopped. Scroll the feed to see every step.</>
-        ) : (
-          <>
-            <span className="size-2 animate-pulse rounded-full bg-ink" /> Live: updates by itself
-          </>
-        )}
+        {/* Announced when the run stops, so it's heard without watching the page */}
+        <span role="status" className="flex items-center gap-2">
+          {state.stopped ? (
+            "Run stopped. Scroll the feed to see every step."
+          ) : (
+            <>
+              <span aria-hidden className="size-2 animate-pulse rounded-full bg-ink" /> Live:
+              updates by itself
+            </>
+          )}
+        </span>
         <Link href="/runs" className="ml-auto hover:text-ink">
           All runs
         </Link>

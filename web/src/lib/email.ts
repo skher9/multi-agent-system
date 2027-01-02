@@ -3,6 +3,8 @@
  * Used for password reset links. Without GMAIL_USER and GMAIL_APP_PASSWORD (local dev),
  * it logs that it skipped instead of sending; the link itself is never logged.
  */
+import "server-only";
+
 import nodemailer from "nodemailer";
 
 const user = process.env.GMAIL_USER;

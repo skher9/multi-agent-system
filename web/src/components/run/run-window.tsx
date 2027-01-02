@@ -173,14 +173,14 @@ function RunLinksRow({ run }: { run: RunView }) {
     { label: "Pull request", href: run.prUrl },
   ].filter((item): item is { label: string; href: string } => Boolean(item.href));
   return (
-    <p className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs">
+    <p className="flex flex-wrap gap-x-4 text-xs">
       {items.map((item) => (
         <a
           key={item.label}
           href={item.href}
           target="_blank"
           rel="noreferrer"
-          className="text-muted underline-offset-4 hover:text-ink hover:underline"
+          className="py-1 text-muted underline-offset-4 hover:text-ink hover:underline"
         >
           {item.label} ↗
         </a>

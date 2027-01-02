@@ -42,7 +42,7 @@ export default function RunsPage() {
 }
 
 async function Greeting() {
-  const { user } = await verifySession();
+  const { user } = await verifySession("/runs");
   const first = user.name.trim().split(/\s+/)[0] || "there";
   return (
     <p className="mt-2 max-w-2xl text-muted">

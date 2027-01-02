@@ -29,6 +29,6 @@ export default function SetupPage() {
 }
 
 async function Steps() {
-  await verifySession(); // sends visitors who aren't logged in to /login
+  await verifySession("/setup"); // sends visitors who aren't logged in to /login
   return <SetupSteps />;
 }

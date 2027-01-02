@@ -50,7 +50,7 @@ export default function SettingsPage() {
 }
 
 async function Account() {
-  const { user } = await verifySession(); // sends visitors who aren't logged in to /login
+  const { user } = await verifySession("/settings"); // sends visitors who aren't logged in to /login
   return (
     <Card tone="lilac">
       <h2 className="font-display text-2xl">Account</h2>
@@ -66,7 +66,7 @@ async function Account() {
 
 /** The ways this user logs in, and what they've let us access. */
 async function ConnectedAccounts() {
-  await verifySession();
+  await verifySession("/settings");
   const accounts = await auth.api.listUserAccounts({ headers: await headers() });
   const connections: Connection[] = enabledProviders().map((provider) => {
     const account = accounts.find((a) => a.providerId === provider);

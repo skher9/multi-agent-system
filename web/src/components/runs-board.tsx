@@ -4,6 +4,7 @@ import Link from "next/link";
 import { type ReactNode, useEffect, useState } from "react";
 
 import { ButtonLink } from "@/components/button";
+import { LoginExpired } from "@/components/login-expired";
 import { StatusLabel } from "@/components/status-label";
 import { Card } from "@/components/ui/card";
 import { Chip } from "@/components/ui/chip";
@@ -36,8 +37,9 @@ const RISE_STEP_S = 0.07; // each card and row rises in a beat after the one bef
 /** Your numbers, the start-run form beside the run that needs you, then every run with
  * where it stands. One runs feed for all of it. */
 export function Overview({ start }: { start: ReactNode }) {
-  const { runs, error } = useRuns();
+  const { runs, error, expired } = useRuns();
 
+  if (expired) return <LoginExpired />;
   if (error && runs === null)
     return <p className="text-sm text-bad">Couldn&apos;t load your runs. Retrying…</p>;
   if (runs === null) return <div className="h-72 animate-pulse rounded-3xl bg-raised" />;
@@ -162,9 +164,7 @@ function AllRuns({ runs }: { runs: Run[] }) {
         </ul>
       </header>
       {shown.length === 0 ? (
-        <p className="rounded-3xl border-[1.5px] border-dashed border-ink/30 px-5 py-8 text-center text-muted">
-          No runs here.
-        </p>
+        <p className="rounded-3xl border-slot px-5 py-8 text-center text-muted">No runs here.</p>
       ) : (
         <ol className="space-y-4">
           {shown.map((run, i) => (
@@ -182,7 +182,7 @@ function RunRow({ run, delay }: { run: Run; delay: number }) {
     <li className="animate-rise" style={{ animationDelay: `${delay}s` }}>
       <Link
         href={runHref(run)}
-        className={`grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-5 gap-y-3 rounded-[20px] border-ink-line bg-surface px-5 py-4 transition hover:-translate-0.5 ${TONE_HOVER_SHADOW[status.tone]}`}
+        className={`grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-5 gap-y-3 rounded-row border-ink-line bg-surface px-5 py-4 transition hover:-translate-0.5 ${TONE_HOVER_SHADOW[status.tone]}`}
       >
         <span className="flex min-w-0 flex-col gap-2.5">
           <span className="flex flex-wrap items-center gap-2">

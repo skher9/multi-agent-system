@@ -6,6 +6,10 @@ import type { Run } from "@/lib/runs/use-runs";
 
 const api = vi.hoisted(() => ({ GET: vi.fn() }));
 vi.mock("@/lib/api/client", () => ({ api }));
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/runs",
+  useSearchParams: () => new URLSearchParams(),
+}));
 
 import { Overview } from "@/components/runs-board";
 
@@ -26,9 +30,13 @@ function run(status: string, minutes: number, extra: Partial<Run> = {}): Run {
   };
 }
 
-function serve(runs: Run[] | null) {
+/** GET answers; `runs` as a number: /runs fails with that status. */
+function serve(runs: Run[] | number) {
   api.GET.mockImplementation(async (path: string) => {
-    if (path === "/runs") return runs ? { data: runs } : { data: undefined };
+    if (path === "/runs")
+      return typeof runs === "number"
+        ? { data: undefined, response: new Response(null, { status: runs }) }
+        : { data: runs, response: new Response(null, { status: 200 }) };
     if (path === "/me/credits") return { data: { left: 2, total: 3 } };
     if (path === "/me/project") return { data: { available: true, ready: false } };
     throw new Error(`unexpected GET ${path}`);
@@ -96,8 +104,19 @@ describe("Overview", () => {
   });
 
   it("says so when the runs can't be loaded", async () => {
-    serve(null);
+    serve(500);
     render(<Overview start={null} />);
     expect(await screen.findByText(/Couldn't load your runs/)).toBeTruthy();
+  });
+
+  it("stops asking and offers a way back in when the login expired", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    serve(401);
+    render(<Overview start={null} />);
+    const link = await screen.findByRole("link", { name: "Log in again" });
+    expect(link.getAttribute("href")).toBe("/login?next=%2Fruns");
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(api.GET.mock.calls.filter(([path]) => path === "/runs")).toHaveLength(1);
+    vi.useRealTimers();
   });
 });
