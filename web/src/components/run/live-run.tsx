@@ -5,7 +5,7 @@ import { useParams, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { api } from "@/lib/api/client";
-import { GIVE_UP_MS, type Job, POLL_MS, backoff, jobNote } from "@/lib/runs/polling";
+import { GIVE_UP_MS, type Job, POLL_MS, backoff, jobEnded, jobNote } from "@/lib/runs/polling";
 import type { EventKind, RunEvent, RunView } from "@/lib/runs/types";
 
 import { RunWindow } from "./run-window";
@@ -64,8 +64,11 @@ export function LiveRun() {
       timer = setTimeout(poll, ms);
     }
 
+    let asking = false; // one request at a time: showing the tab again mustn't start a second loop
+
     async function poll() {
       if (document.hidden) return; // a hidden tab asks nothing; showing it again resumes
+      asking = true;
       const after = current?.events.at(-1)?.id ?? 0;
       const answer = await api
         .GET("/runs/{ticket}/events", {
@@ -74,6 +77,7 @@ export function LiveRun() {
         .catch(() => undefined);
       if (cancelled) return;
       await askJob();
+      asking = false;
       if (cancelled) return;
       const data = answer?.data;
       if (!data) {
@@ -88,13 +92,15 @@ export function LiveRun() {
         again(delay);
         return;
       }
-      const fresh: RunEvent[] = data.events.map((e) => ({
-        id: e.id,
-        kind: e.kind as EventKind,
-        data: e.data,
-        agentRunId: e.agent_run_id ?? null,
-        createdAt: e.created_at,
-      }));
+      const fresh: RunEvent[] = data.events
+        .filter((e) => e.id > (current?.events.at(-1)?.id ?? 0))
+        .map((e) => ({
+          id: e.id,
+          kind: e.kind as EventKind,
+          data: e.data,
+          agentRunId: e.agent_run_id ?? null,
+          createdAt: e.created_at,
+        }));
       current = {
         ticket: data.ticket,
         title: data.title === data.ticket ? "" : data.title,
@@ -114,15 +120,14 @@ export function LiveRun() {
       const lastStart = current.events.findLastIndex((e) => e.kind === "run_started");
       const latest = current.events.slice(Math.max(lastStart, 0));
       const stopped =
-        latest.some((e) => STOPPED.includes(e.kind) && e.id > watching.after) ||
-        (job?.status === "SUCCESS" && job.result === "not_waiting");
+        latest.some((e) => STOPPED.includes(e.kind) && e.id > watching.after) || jobEnded(job);
       setState({ kind: "run", run: { ...current, events: latest }, stopped });
       delay = fresh.length > 0 ? POLL_MS : backoff(delay);
       if (!stopped) again(delay);
     }
 
     function onVisibility() {
-      if (document.hidden) return;
+      if (document.hidden || asking) return; // the request going on schedules the next
       clearTimeout(timer);
       delay = POLL_MS;
       poll();

@@ -3,12 +3,13 @@
 import uuid
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from api.auth import User
@@ -17,7 +18,7 @@ from api.main import app
 from db.models import Feature, Project
 from orchestrator.credits import refund_job, unlimited
 from orchestrator.projects import ensure_user, record_demo_run
-from orchestrator.records import ensure_project, start_delivery
+from orchestrator.records import STALE_AFTER, ensure_project, start_delivery
 from services.workspace import github_remote
 from tests.test_own_project import act_as, factory, test_db_url, users  # noqa: F401  (fixtures)
 from workers.celery_app import celery_app
@@ -231,6 +232,17 @@ def test_run_on_a_paused_ticket_is_409(
     refused = client.post("/runs", json={"ticket": "KAN-8"})
     assert refused.status_code == 409 and "plan waiting" in refused.json()["detail"]
     assert queue == ["KAN-8"] and client.get("/me/credits").json()["left"] == 1
+    with factory.begin() as session:  # a deploy interrupted it: its job resumes it
+        session.scalars(
+            select(Feature).where(Feature.last_task_id == job)
+        ).one().status = "interrupted"
+    refused = client.post("/runs", json={"ticket": "KAN-8"})
+    assert refused.status_code == 409 and "resuming" in refused.json()["detail"]
+    assert client.get("/me/credits").json()["left"] == 1
+    with factory.begin() as session:  # its requeued job was lost: the ticket can run again
+        old = func.now() - STALE_AFTER - timedelta(minutes=1)
+        session.execute(update(Feature).where(Feature.last_task_id == job).values(updated_at=old))
+    assert client.post("/runs", json={"ticket": "KAN-8"}).status_code == 202
 
 
 def test_no_runs_left_writes_no_ticket(

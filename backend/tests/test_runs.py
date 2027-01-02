@@ -265,7 +265,7 @@ def test_redelivered_task_is_failed_after_max_deliveries(
 ) -> None:
     job_records["deliveries"][0] = tasks.MAX_DELIVERIES + 1
     assert tasks._job("job-1", "KAN-4", None, lambda p: pytest.fail("ran")) == "failed"
-    assert job_records["status"] == ["failed"] and job_records["refunds"] == []
+    assert job_records["status"] == ["crash_loop"] and job_records["refunds"] == []
 
 
 def test_an_interrupted_run_goes_back_on_the_queue(job_records: dict[str, list[Any]]) -> None:

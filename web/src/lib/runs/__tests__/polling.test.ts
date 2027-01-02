@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { backoff, jobNote } from "@/lib/runs/polling";
+import { backoff, jobEnded, jobNote } from "@/lib/runs/polling";
 
 describe("backoff", () => {
   it("doubles the wait up to 30 seconds", () => {
@@ -23,5 +23,17 @@ describe("jobNote", () => {
     const queued = { job_id: "j", status: "PENDING" as const };
     expect(jobNote(queued, 30_000)).toBeNull();
     expect(jobNote(queued, 121_000)).toContain("hasn't picked the run up");
+  });
+});
+
+describe("jobEnded", () => {
+  it("stops the page for jobs that end with nothing to show, not for a live run", () => {
+    const done = (result: string) => ({ job_id: "j", status: "SUCCESS" as const, result });
+    expect(jobEnded(done("superseded"))).toBe(true);
+    expect(jobEnded(done("not_waiting"))).toBe(true);
+    expect(jobEnded({ job_id: "j", status: "FAILURE" })).toBe(true);
+    expect(jobEnded(done("already_running"))).toBe(false);
+    expect(jobEnded(done("blocked"))).toBe(false);
+    expect(jobEnded({ job_id: "j", status: "STARTED" })).toBe(false);
   });
 });

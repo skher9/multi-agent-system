@@ -27,6 +27,15 @@ const ENDED: Record<string, string> = {
   not_waiting: "The plan was already answered, or replaced by a newer one.",
 };
 
+/** The job ended with nothing more to show on the page (it failed, was replaced, or
+ * its ticket can't run): stop asking. "already_running" isn't one: that run goes on. */
+export function jobEnded(job: Job | undefined): boolean {
+  if (job?.status === "FAILURE") return true;
+  return (
+    job?.status === "SUCCESS" && String(job.result) in ENDED && job.result !== "already_running"
+  );
+}
+
 /** What to tell someone waiting on a job, or null while there's nothing to say. */
 export function jobNote(job: Job | undefined, waitedMs: number): string | null {
   if (job?.status === "FAILURE") return "The run couldn't start. Please try again.";

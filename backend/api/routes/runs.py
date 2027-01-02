@@ -95,10 +95,17 @@ def start_run(body: RunRequest, user: CurrentUser) -> JobStarted:
             raise HTTPException(
                 status.HTTP_409_CONFLICT, f"{body.ticket} is already running: watch it live"
             )
-        if _status_of(session, project_id, body.ticket) == "waiting_for_plan_approval":
+        waiting = _status_of(session, project_id, body.ticket)
+        if waiting == "waiting_for_plan_approval":
             raise HTTPException(
                 status.HTTP_409_CONFLICT,
                 f"{body.ticket} has a plan waiting for your answer: approve, revise or reject it",
+            )
+        # Its job is back on the queue: no second run or charge (unless that job was lost:
+        # an interrupted ticket quiet for STALE_AFTER runs again, like a dead "running")
+        if waiting == "interrupted" and _recent(session, project_id, body.ticket):
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, f"{body.ticket} is resuming by itself: watch it live"
             )
     args = [body.ticket, body.approve_plan, body.figma_url, body.project_id]
     job_id = queue(factory, user_id, user, project_id, body.ticket, "run_ticket", args)
@@ -205,6 +212,15 @@ def demo_project(factory: sessionmaker[Session], session: Session, settings: Set
         name=settings.agent_repo.split("/")[1],
         repo_url=github_remote(settings.agent_repo),
     )
+
+
+def _recent(session: Session, project_id: int, ticket: str) -> bool:
+    changed = session.scalar(
+        select(Feature.updated_at).where(
+            Feature.project_id == project_id, Feature.jira_key == ticket
+        )
+    )
+    return changed is not None and changed >= datetime.now(UTC) - STALE_AFTER
 
 
 def _status_of(session: Session, project_id: int, ticket: str) -> str | None:

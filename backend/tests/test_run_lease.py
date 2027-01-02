@@ -343,3 +343,32 @@ def test_a_stale_claim_cannot_overwrite_the_new_runs_status(
     assert update_feature(factory, feature_id, status="blocked", run_token=new)
     with factory() as session:
         assert session.scalar(select(Feature.status).where(Feature.id == feature_id)) == "blocked"
+
+
+def test_a_decision_interrupted_by_a_shutdown_carries_on(
+    factory: sessionmaker[Session],  # noqa: F811
+    project_id: int,  # noqa: F811
+    checkpointer: BaseCheckpointSaver[Any],
+    cleanup: int,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The decide_plan job goes back on the queue; redelivered, it resumes the run
+    instead of ending as "not_waiting"."""
+    fakes = Fakes(READY)
+    wire(monkeypatch, fakes)
+    pipeline = pipeline_for(fakes, factory, project_id, checkpointer)
+    run_ticket(pipeline, "KAN-4", approve_plan=True)
+    built: list[int] = []
+
+    def code(_p: Pipeline, *a: Any) -> Any:
+        if not built:
+            built.append(interrupt_live_runs())
+            a[-1](EventKind.TOOL_CALL, {"tool": "edit_file"})
+        return fakes._make_code(*a[:5])
+
+    monkeypatch.setattr(runner, "make_code", code)
+    approve = PlanDecision(decision="approve")
+    assert run_ticket(pipeline, "KAN-4", plan_decision=approve)["outcome"] == "interrupted"
+    again = run_ticket(pipeline, "KAN-4", plan_decision=approve)  # the same job, redelivered
+    assert again["outcome"] == "ready_to_merge"
+    assert built == [1] and status(factory, cleanup) == "ready_to_merge"

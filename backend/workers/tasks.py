@@ -129,7 +129,8 @@ def _delivered(pipeline: Pipeline, ticket_key: str, task_id: str) -> str | None:
     if deliveries <= MAX_DELIVERIES:
         return None
     if token := claim_feature(pipeline.factory, feature_id):
-        update_feature(pipeline.factory, feature_id, status="failed", run_token=token)
+        # Not "failed": that resumes, into the same checkpoint that kept crashing
+        update_feature(pipeline.factory, feature_id, status="crash_loop", run_token=token)
         record_event(
             pipeline.factory,
             feature_id,

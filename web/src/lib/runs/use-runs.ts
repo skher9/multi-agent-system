@@ -28,18 +28,22 @@ export function useRuns(): { runs: Run[] | null; error: boolean } {
   useEffect(() => {
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let asking = false; // one request at a time: showing the tab again mustn't start a second loop
     async function load() {
       if (document.hidden) return; // a hidden tab asks nothing; showing it again reloads
+      asking = true;
       const data = await api
         .GET("/runs")
         .then((result) => result.data)
         .catch(() => undefined);
+      asking = false;
       if (cancelled) return;
       if (data) setRuns(data);
       setError(!data);
       timer = setTimeout(load, refreshDelay(data));
     }
     function onVisibility() {
+      if (document.hidden || asking) return; // the request going on schedules the next
       clearTimeout(timer);
       load();
     }
@@ -76,6 +80,7 @@ export const STATUS: Record<
   interrupted: { label: "Resuming", tone: "sky", group: "running", live: true },
   // Its worker stopped answering; the next run of the ticket takes over
   stalled: { label: "Stalled", tone: "rose", group: "stopped" },
+  crash_loop: { label: "Kept crashing", tone: "rose", group: "stopped" },
 };
 
 /** A run's page. Runs on the user's own project name it, since ticket keys can repeat

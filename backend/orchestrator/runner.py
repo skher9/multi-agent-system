@@ -731,6 +731,12 @@ class _Run:
             run_page=pipeline.run_page.format(ticket=self.ticket_key),
         )
 
+    @staticmethod
+    def crashed(saved: Any, before: str) -> bool:
+        """The thread's last run stopped partway (state.next lists the boxes still to
+        run) for a reason worth resuming from."""
+        return saved is not None and bool(saved.next) and before in RESUMABLE
+
     def drive(
         self,
         before: str,
@@ -743,11 +749,14 @@ class _Run:
         graph = build_graph(pipeline.checkpointer)
         config = _config(self.feature_id, attempt)
         saved = graph.get_state(config) if pipeline.checkpointer is not None else None
-        # state.next lists the nodes still waiting to run; non-empty: it stopped partway
-        unfinished = saved is not None and bool(saved.next)
         waiting = saved is not None and bool(saved.interrupts)  # paused for a plan decision
         graph_input: RunInput | Command[Any] | None
-        if plan_decision is not None:
+        if plan_decision is not None and not waiting and self.crashed(saved, before):
+            # The decision was taken, then the run stopped (a deploy): its job, back on
+            # the queue, carries the run on from where it stopped. No revision check: the
+            # API queues decisions only while a plan waits, so only that job gets here
+            graph_input = None
+        elif plan_decision is not None:
             asked = saved.interrupts[0].value if saved is not None and waiting else None
             if not isinstance(asked, dict) or (
                 plan_decision.revision is not None
@@ -762,9 +771,8 @@ class _Run:
             self.set_status("waiting_for_plan_approval")
             return cast(RunState, saved.values if saved else {})
         elif (
-            unfinished
+            self.crashed(saved, before)
             and saved is not None
-            and before in RESUMABLE
             and saved.values.get("approve_plan", False) == approve_plan
             and saved.values.get("figma_url", "") == figma_url
         ):
@@ -775,7 +783,6 @@ class _Run:
                 if not attempt:
                     raise LostClaim
                 config = _config(self.feature_id, attempt)
-            unfinished = False
             graph_input = {
                 "ticket_key": ticket_key,
                 "approve_plan": approve_plan,
