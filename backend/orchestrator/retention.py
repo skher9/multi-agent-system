@@ -4,7 +4,8 @@ Checkpoints are the biggest thing in the database (every node's full state, for 
 run), and Neon's free plan has 1 GB. A thread (one run's checkpoints) untouched for
 RETENTION_DAYS is finished or abandoned: its timeline (run_events) and outcome stay.
 Runs daily from the worker (workers/heartbeat.py). Recordings in R2 expire on their own
-(a bucket lifecycle rule on recordings/, 90 days).
+(a bucket lifecycle rule on recordings/, 90 days); the sample replay's videos are kept
+under kept/, which never expires.
 """
 
 import logging
