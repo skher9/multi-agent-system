@@ -5,7 +5,7 @@
   "description": "Code-quality scanners the gate runs on agent-written code. Installed in the sandbox image at /opt/quality, outside the repo being worked on, so a user's package.json is never touched.",
   "type": "module",
   "dependencies": {
-    "eslint": "9.39.5",
+    "eslint": "10.17.0",
     "eslint-plugin-sonarjs": "4.2.3",
     "jscpd": "5.4.4",
     "typescript": "5.9.3",
