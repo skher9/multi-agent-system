@@ -48,7 +48,6 @@ def test_added_lines_match_difflib(old: list[str], new: list[str]) -> None:
     assert all(line.path == "x.ts" for line in found)
 
 
-@pytest.mark.xfail(strict=True, reason="P2-16 (F-91): an added '++ x' line reads as a header")
 @given(LINES, LINES.map(lambda lines: [*lines, "++ x"]))
 def test_added_lines_starting_with_plus_plus(old: list[str], new: list[str]) -> None:
     assert [line.text for line in added_lines(unified(old, new))] == difflib_added(old, new)
@@ -101,7 +100,6 @@ def test_changed_paths_roundtrip(
     changed_paths_match_git(tmp_path_factory.mktemp("diff"), names)
 
 
-@pytest.mark.xfail(strict=True, reason="P2-16 (F-91): git quotes paths with spaces/non-ASCII")
 @settings(max_examples=5)
 @given(st.lists(st.sampled_from(["my file.ts", "café.ts", "a b/c.ts"]), min_size=1, unique=True))
 def test_changed_paths_with_space_and_non_ascii(

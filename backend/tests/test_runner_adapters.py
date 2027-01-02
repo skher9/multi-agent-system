@@ -5,11 +5,9 @@ a local bare repo stands in for GitHub (tests/test_workspace.py's `origin`), so 
 summaries and pushes are checked the way a PR would show them.
 """
 
-import json
 import subprocess
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -23,9 +21,9 @@ from agents.qa import QaReport
 from agents.repo_tools import RepoTools
 from agents.reviewer import Review
 from agents.ticket_reader import TicketSpec
-from llm_router.budget import BudgetExceededError
 from llm_router.models import Role
 from orchestrator import runner
+from orchestrator.graph import PipelineStop
 from orchestrator.routing import reviewer_tier
 from services.figma import FigmaError
 from services.github import PullRequest
@@ -209,7 +207,7 @@ def test_make_code_with_no_changes_at_all_raises(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     developer(monkeypatch, nothing, nothing)
-    with pytest.raises(RuntimeError, match="without changing any files"):
+    with pytest.raises(PipelineStop, match="without changing any files"):
         runner.make_code(pipeline(origin), "KAN-4", SPEC, TWO_SUBTASKS, main_sha(origin), 1)
     assert not has_branch(origin)
 
@@ -288,7 +286,7 @@ def test_make_fix_without_changes_raises(
 ) -> None:
     reviewed = reviewed_branch(origin)
     developer(monkeypatch, nothing)
-    with pytest.raises(RuntimeError, match="without changing any files"):
+    with pytest.raises(PipelineStop, match="without changing any files"):
         runner.make_fix(
             pipeline(origin),
             "KAN-4",
@@ -358,7 +356,7 @@ def test_ticket_without_design_link_needs_no_figma(tmp_path: Path) -> None:
 
 
 def test_load_design_without_figma_client_raises(tmp_path: Path) -> None:
-    with pytest.raises(RuntimeError, match="no Figma token"):
+    with pytest.raises(PipelineStop, match="no Figma access"):
         runner.load_design(pipeline(""), WITH_DESIGN, tmp_path, Role.PLANNER, lambda k, d: None)
 
 
@@ -368,7 +366,7 @@ def test_load_design_wraps_figma_errors(tmp_path: Path, monkeypatch: pytest.Monk
 
     monkeypatch.setattr(runner, "read_design", refuse)
     figma: Any = object()
-    with pytest.raises(RuntimeError, match="couldn't read the Figma design: 403"):
+    with pytest.raises(PipelineStop, match="Couldn.t read the Figma design: 403"):
         runner.load_design(
             pipeline("", figma=figma), WITH_DESIGN, tmp_path, Role.PLANNER, lambda k, d: None
         )
@@ -411,7 +409,7 @@ def verify(
 ) -> Any:
     """make_verify on the reviewed branch with the gate results given in order."""
     monkeypatch.setattr(RepoTools, "install", lambda self: "")
-    monkeypatch.setattr(runner, "run_gate", lambda tools, ws, base: gates.pop(0))
+    monkeypatch.setattr(runner, "run_gate", lambda tools, ws, base, deletions: gates.pop(0))
     if fixer is not None:
         monkeypatch.setattr(runner, "develop_ticket", fixer)
     if qa is not None:

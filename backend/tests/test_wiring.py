@@ -80,7 +80,7 @@ def fakes(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     monkeypatch.setattr(wiring, "make_session_factory", lambda url: f"factory:{url}")
     monkeypatch.setattr(wiring, "ensure_project", ensure_project)
     monkeypatch.setattr(wiring, "postgres_checkpointer", checkpointer)
-    monkeypatch.setattr(wiring, "R2Storage", lambda creds: ("r2", creds))
+    monkeypatch.setattr(wiring, "r2_from_settings", lambda settings: "r2")
     monkeypatch.setattr(wiring, "JiraClient", Jira)
     monkeypatch.setattr(wiring, "OpenRouterClient", OpenRouter)
     monkeypatch.setattr(wiring, "GitHubClient", GitHub)
@@ -101,6 +101,7 @@ def test_open_pipeline_builds_the_demo_pipeline(fakes: dict[str, Any]) -> None:
         assert pipeline.recordings_url == "https://api.x/recordings"
         assert pipeline.figma is None  # no token: tickets with a design can't be built
         assert pipeline.checkpointer == "saver"
+        assert pipeline.storage == "r2"  # type: ignore[comparison-overlap]
         assert pipeline.github_token == "ghp_test"
         jira = next(c for c in Closes.made if isinstance(c, Jira))
         assert jira.args == ("https://acme.atlassian.net", "me@acme.io", "jira-token")

@@ -19,9 +19,10 @@ def test_find_quote_line_is_correct(lines: list[str], data: st.DataObject) -> No
     quote = "\n".join(lines[start : start + size])
     assume(len(squeeze(quote)) >= MIN_QUOTE_CHARS)
     found = find_quote("\n".join(lines), quote)
-    # The first line whose squeezed text begins the same quote: an earlier identical
-    # passage is a correct answer too
-    assert 1 <= found <= start + 1
+    # The quote's first line with text (blank lines before it don't count), or an
+    # earlier identical passage
+    first = start + next(i for i, line in enumerate(lines[start:]) if line.strip())
+    assert 1 <= found <= first + 1
     text_from = squeeze("\n".join(lines[found - 1 :]))
     assert squeeze(quote) in text_from
 

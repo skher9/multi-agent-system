@@ -12,7 +12,6 @@ from api.config import get_settings
 from api.db import session_factory
 from api.main import app
 from db.models import EventKind, Feature, User
-from db.session import make_session_factory
 from orchestrator.projects import ensure_user, record_demo_run
 from orchestrator.records import ensure_feature, ensure_project, record_event, update_feature
 from services.workspace import github_remote

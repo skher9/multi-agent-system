@@ -108,7 +108,9 @@ def test_user_daily_budget_counts_only_their_own_projects(
     spend: Spend,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(celery_app, "send_task", lambda name, args: SimpleNamespace(id="j"))
+    monkeypatch.setattr(
+        celery_app, "send_task", lambda name, args, task_id=None: SimpleNamespace(id=task_id)
+    )
     monkeypatch.setattr(get_settings(), "free_runs", 10)
     own = connect_both()["project_id"]  # user A's own project
     a = ensure_user(factory, users[0].id, users[0].email)
@@ -166,7 +168,7 @@ def test_claim_feature_is_atomic_under_concurrency(
     db: sessionmaker[Session], db_email: str
 ) -> None:
     feature_id = ensure_feature(db, project(db, db_email), "RACE-1")
-    assert race(8, lambda: claim_feature(db, feature_id)).count(True) == 1
+    assert race(8, lambda: claim_feature(db, feature_id) is not None).count(True) == 1
 
 
 def test_is_running_ignores_a_stale_run(db: sessionmaker[Session], db_email: str) -> None:

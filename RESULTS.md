@@ -72,6 +72,12 @@ change: health-api went from correctness 3 (a build break, below) to 9. Tests st
 weakest area. contact-api misses on robustness: the happy path works, but a network
 failure isn't handled and a malformed request returns 500.
 
+**Hidden acceptance tests** (no model involved): one Playwright spec per ticket, written by
+us and never shown to the agents ([`experiments/hidden`](backend/experiments/hidden)), run
+on each built branch in the local sandbox (`experiments.hidden <round>`). quality-3 passes
+9 of 9. sonar-2 passes 4 of 5: health-api fails, the same build break the grader marked
+correctness 3. Reviewer approval is reported separately by `experiments.report`.
+
 ## 3. What broke, and what fixed it
 
 **The planner invented a login system.** The ticket said "use the existing login"; there

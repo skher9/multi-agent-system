@@ -26,27 +26,47 @@ API = Path(__file__).resolve().parents[1] / "api"
 client = TestClient(app)
 
 
+def _count(args: ast.expr | None, where: str, lists: dict[str, ast.List]) -> int:
+    """How many args a call passes: a list literal, or a name bound to one in the function."""
+    if args is None:
+        return 0
+    if isinstance(args, ast.Name) and args.id in lists:
+        args = lists[args.id]
+    assert isinstance(args, ast.List), f"{where}: pass args as a list literal"
+    return len(args.elts)
+
+
 def send_task_calls() -> list[tuple[str, str, int]]:
-    """Every celery_app.send_task(...) under api/: (file:line, task name, number of args)."""
+    """Every task the API queues: (file:line, task name, number of args). Direct
+    celery_app.send_task("name", args=[...]) calls, and runs.py's queue(..., "name", args)
+    helper, which sends whatever task and args it is given."""
     calls: list[tuple[str, str, int]] = []
     for path in sorted(API.rglob("*.py")):
-        for node in ast.walk(ast.parse(path.read_text())):
-            if not (
-                isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Attribute)
-                and node.func.attr == "send_task"
-            ):
+        for func in ast.walk(ast.parse(path.read_text())):
+            if not isinstance(func, ast.FunctionDef | ast.AsyncFunctionDef):
                 continue
-            where = f"{path.name}:{node.lineno}"
-            name = node.args[0]
-            assert isinstance(name, ast.Constant), f"{where}: name the task with a literal"
-            args = next((k.value for k in node.keywords if k.arg == "args"), None)
-            if args is None:
-                count = 0
-            else:
-                assert isinstance(args, ast.List), f"{where}: pass args as a list literal"
-                count = len(args.elts)
-            calls.append((where, str(name.value), count))
+            lists = {
+                target.id: node.value
+                for node in ast.walk(func)
+                if isinstance(node, ast.Assign) and isinstance(node.value, ast.List)
+                for target in node.targets
+                if isinstance(target, ast.Name)
+            }
+            for node in ast.walk(func):
+                if not isinstance(node, ast.Call):
+                    continue
+                where = f"{path.name}:{node.lineno}"
+                if isinstance(node.func, ast.Attribute) and node.func.attr == "send_task":
+                    if func.name == "queue":
+                        continue  # the helper itself: its callers name the task
+                    name = node.args[0]
+                    args = next((k.value for k in node.keywords if k.arg == "args"), None)
+                elif isinstance(node.func, ast.Name) and node.func.id == "queue":
+                    name, args = node.args[5], node.args[6]
+                else:
+                    continue
+                assert isinstance(name, ast.Constant), f"{where}: name the task with a literal"
+                calls.append((where, str(name.value), _count(args, where, lists)))
     return calls
 
 
@@ -131,7 +151,7 @@ def test_decide_plan_task_passes_the_decision(monkeypatch: pytest.MonkeyPatch) -
     decision = {"decision": "revise", "feedback": "smaller"}
     assert tasks.decide_plan_task("KAN-4", decision, 3) == "in_review"
     assert seen["key"] == "KAN-4"
-    assert seen["plan_decision"].model_dump() == decision
+    assert seen["plan_decision"].model_dump(exclude_none=True) == decision
 
 
 @pytest.mark.parametrize(

@@ -6,7 +6,7 @@ import json
 import httpx2
 
 from experiments import bench
-from services.openrouter import OpenRouterClient
+from services.openrouter import OpenRouterClient, RecordingClient
 from tests.test_openrouter import chat_reply
 
 
@@ -17,7 +17,7 @@ def test_pinned_provider_and_sampling_reach_openrouter() -> None:
         sent.append(json.loads(request.content))
         return httpx2.Response(200, json=chat_reply(provider="DeepInfra"))
 
-    client = bench.RecordingClient(
+    client = RecordingClient(
         "k",
         transport=httpx2.MockTransport(handler),
         provider={"order": ["DeepInfra"], "allow_fallbacks": False},

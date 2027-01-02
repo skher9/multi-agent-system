@@ -345,6 +345,7 @@ def test_checkpointer_saves_state_after_every_node() -> None:
         ("develop",),
         ("verify",),
         ("open_pr",),
+        ("link_pr",),
         ("review",),
         ("post_review",),
         (),

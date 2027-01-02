@@ -2,7 +2,6 @@
 
 import json
 
-import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
@@ -27,7 +26,6 @@ def test_fenced_json_on_its_own_lines_is_read(spec: dict[str, object], fence: st
     )
 
 
-@pytest.mark.xfail(strict=True, reason="P2-17 (F-92): prose around the JSON breaks the reader")
 @given(st.sampled_from([READY, BLOCKED]), PROSE, FENCE, NEWLINE, PROSE)
 def test_strip_fences_extracts_json(
     spec: dict[str, object], before: str, fence: str, nl: str, after: str

@@ -42,7 +42,7 @@ from orchestrator.records import ensure_project
 from orchestrator.runner import Pipeline, run_ticket
 from services.github import PullRequest
 from services.jira import JiraTicket
-from services.openrouter import ChatResponse, OpenRouterClient
+from services.openrouter import RecordingClient
 from services.r2 import R2Storage
 
 HERE = Path(__file__).resolve().parent
@@ -137,20 +137,6 @@ class LocalStorage:
 
     def download(self, key: str) -> bytes:
         return (self.folder / key).read_bytes()
-
-
-class RecordingClient(OpenRouterClient):
-    """Notes which model and provider answered each call, for the round's result."""
-
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        super().__init__(*args, **kwargs)
-        self.answered: dict[str, int] = {}  # "model @ provider" -> calls
-
-    def chat(self, *args: Any, **kwargs: Any) -> ChatResponse:
-        response = super().chat(*args, **kwargs)
-        key = f"{response.model} @ {response.provider or 'unknown'}"
-        self.answered[key] = self.answered.get(key, 0) + 1
-        return response
 
 
 def _git(*args: str) -> None:

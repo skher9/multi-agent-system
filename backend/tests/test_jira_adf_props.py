@@ -6,7 +6,6 @@ separate requirements; a merged or lost item is a requirement the agents never s
 
 from typing import Any
 
-import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
@@ -57,26 +56,36 @@ def test_adf_list_items_stay_separate(kind: str, items: list[str]) -> None:
     each_on_its_own_line(kind, items)
 
 
-@pytest.mark.xfail(strict=True, reason="P1-20 (F-39): task and decision items run together")
 @given(st.sampled_from(["taskList", "decisionList"]), st.lists(LINE, min_size=2, max_size=6))
 def test_adf_task_and_decision_items_stay_separate(kind: str, items: list[str]) -> None:
     each_on_its_own_line(kind, items)
 
 
-# Node types that hold content ("rule" never does)
+# Node types that hold content ("rule" and "media" never do)
 KNOWN = ["paragraph", "heading", "bulletList", "orderedList", "listItem", "codeBlock"]
-OTHER = ["table", "tableRow", "tableCell", "panel", "blockquote", "mediaSingle", "media", "x"]
+OTHER = ["table", "tableRow", "tableCell", "panel", "blockquote", "x"]
 ATTRS = st.one_of(st.none(), st.just({}), st.dictionaries(st.text(max_size=5), st.integers()))
 
 
+# ADF nesting rules: a list holds only list items, a table only rows, a row only cells
+ONLY = {
+    "bulletList": "listItem",
+    "orderedList": "listItem",
+    "table": "tableRow",
+    "tableRow": "tableCell",
+}
+
+
 def valid_lists(node: dict[str, Any]) -> dict[str, Any]:
-    """ADF lists hold only list items: wrap anything else in one."""
-    content = node.get("content", [])
-    if node["type"] in ("bulletList", "orderedList"):
-        content = [
-            c if c["type"] == "listItem" else {"type": "listItem", "content": [c]} for c in content
-        ]
-    return {**node, "content": content} if "content" in node else node
+    """Wrap any child a node may not hold directly in the one it may (an item, a row...)."""
+    if "content" not in node or node["type"] not in ONLY:
+        return node
+    wrapper = ONLY[node["type"]]
+    content = [
+        c if c["type"] == wrapper else valid_lists({"type": wrapper, "content": [c]})
+        for c in node["content"]
+    ]
+    return {**node, "content": content}
 
 
 def nodes(attrs: st.SearchStrategy[Any]) -> st.SearchStrategy[dict[str, Any]]:
@@ -108,7 +117,6 @@ def test_adf_never_raises_and_keeps_every_text(blocks: list[dict[str, Any]]) -> 
             assert squeeze(value) in out
 
 
-@pytest.mark.xfail(strict=True, reason="P1-20 (F-39): attrs null crashes the reader")
 @given(st.lists(nodes(ATTRS), min_size=1, max_size=5))
 def test_adf_never_raises_on_any_attrs(blocks: list[dict[str, Any]]) -> None:
     assert isinstance(adf_to_text(doc(*blocks)), str)

@@ -25,7 +25,6 @@ JSON = st.recursive(
 )
 
 
-@pytest.mark.xfail(strict=True, reason="P1-5 (F-07): a malformed report raises")
 @given(JSON)
 def test_read_report_never_raises_on_arbitrary_json(
     tmp_path_factory: pytest.TempPathFactory, report: Any

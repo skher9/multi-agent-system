@@ -23,7 +23,7 @@ from db.session import make_session_factory
 TEST_USER = User(id="user-1", email="test@example.com", name="Test User")
 
 # Property tests (Hypothesis): the same examples on every run, so CI is repeatable and an
-# xfail(strict=True) marking a known bug can't pass by luck. No per-example deadline:
+# example that caught a bug once keeps catching it. No per-example deadline:
 # some properties run git or write files.
 settings.register_profile("repeatable", derandomize=True, deadline=None, max_examples=100)
 settings.load_profile("repeatable")

@@ -231,3 +231,18 @@ class OpenRouterClient:
 
     def close(self) -> None:
         self._http.close()
+
+
+class RecordingClient(OpenRouterClient):
+    """An OpenRouterClient that notes which model and provider answered each call: the
+    benchmark records it with each round (experiments/bench.py)."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.answered: dict[str, int] = {}  # "model @ provider" -> calls
+
+    def chat(self, *args: Any, **kwargs: Any) -> ChatResponse:
+        response = super().chat(*args, **kwargs)
+        key = f"{response.model} @ {response.provider or 'unknown'}"
+        self.answered[key] = self.answered.get(key, 0) + 1
+        return response
