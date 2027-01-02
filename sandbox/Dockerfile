@@ -7,7 +7,7 @@
 # Base: Microsoft's official Playwright image (Ubuntu 24.04 "noble") with Node.js
 # and browsers preinstalled. Its version must match @playwright/test in
 # templates/nextjs-starter/package.json.
-FROM mcr.microsoft.com/playwright:v1.64.0-noble
+FROM mcr.microsoft.com/playwright:v1.66.1-noble
 
 # pnpm installed globally (as root, before switching user) so every user has it,
 # pinned to the repo's pnpm version
