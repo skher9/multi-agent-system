@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi import Path as PathParam
 from fastapi.responses import RedirectResponse
 
-from agents.recordings import KEY_PREFIX, VIDEO_TYPE
+from agents.recordings import KEPT_PREFIX, KEY_PREFIX, VIDEO_TYPE
 from api.config import Settings, get_settings
 from api.health import NotConfiguredError
 from api.health_checks import r2_from_settings
@@ -37,10 +37,11 @@ def recording(
     """One test's video: a redirect to a short-lived link on R2, which answers the byte
     ranges browsers need to seek (and Safari needs to play at all). The video never passes
     through this server."""
-    key = f"{KEY_PREFIX}/{token}/{name}"
     try:
         storage = r2_from_settings(settings)
-        if not storage.exists(key):
+        keys = (f"{prefix}/{token}/{name}" for prefix in (KEY_PREFIX, KEPT_PREFIX))
+        key = next((key for key in keys if storage.exists(key)), None)
+        if key is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "No such recording")
         url = storage.presigned_get(
             key, seconds=LINK_SECONDS, content_type=VIDEO_TYPE, filename=name

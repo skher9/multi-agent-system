@@ -37,6 +37,10 @@ CONTEXT_FILE = "error-context.md"
 MOUNT_PATH = re.compile(r"(?:\.\./)*" + re.escape(MOUNT) + r"/\S*")
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 KEY_PREFIX = "recordings"
+# Videos under recordings/ expire after 90 days (an R2 lifecycle rule). The website's
+# sample replay keeps its videos under kept/, which never expires, and the route looks
+# there when a video is no longer under recordings/.
+KEPT_PREFIX = "kept"
 
 
 class Storage(Protocol):

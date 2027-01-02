@@ -214,10 +214,10 @@ def test_recordings_redirects_to_presigned_url(monkeypatch: pytest.MonkeyPatch) 
 
     class Store:
         def exists(self, key: str) -> bool:
-            return key == f"recordings/{TOKEN}/1.webm"
+            return key in {f"recordings/{TOKEN}/1.webm", f"kept/{TOKEN}/3.webm"}
 
         def presigned_get(self, key: str, *, seconds: int, content_type: str, filename: str) -> str:
-            assert (content_type, filename) == ("video/webm", "1.webm")
+            assert (content_type, filename) == ("video/webm", key.rsplit("/", 1)[1])
             asked.append((key, seconds))
             return "https://r2.example/signed?x=1"
 
@@ -229,6 +229,9 @@ def test_recordings_redirects_to_presigned_url(monkeypatch: pytest.MonkeyPatch) 
     assert found.headers["cache-control"] == "no-store"
     assert asked == [(f"recordings/{TOKEN}/1.webm", route.LINK_SECONDS)]
     assert client.get(f"/recordings/{TOKEN}/2.webm").status_code == 404
+    # Expired from recordings/, still there under kept/ (the sample replay's videos)
+    assert client.get(f"/recordings/{TOKEN}/3.webm").status_code == 302
+    assert asked[-1] == (f"kept/{TOKEN}/3.webm", route.LINK_SECONDS)
     assert client.get("/recordings/short/1.webm").status_code == 422
     assert client.get(f"/recordings/{TOKEN}/1.mp4").status_code == 422
 
