@@ -78,13 +78,6 @@ def read_design(client: FigmaClient, link: FigmaLink, root: Path) -> Design:
     spec = f"""\
 Figma frame "{frame.document.get("name", "")}": {link.url}
 
-Build the screen to match this design. Layouts are Figma auto-layout written as flexbox:
-"flex column gap 24 pad 32 48 justify between align center" means display:flex,
-flex-direction:column, gap 24px, padding 32px 48px, justify-content:space-between,
-align-items:center. "w fill" = stretch to the parent, "w hug" = fit the content, a number
-is a fixed size in px. Layers marked "positioned" have no auto-layout: use their position
-to work out a flex or grid layout; never absolute-position a whole screen.
-
 Tokens (most used first; the designer's style names in quotes):
 {_tokens_text(tokens)}
 

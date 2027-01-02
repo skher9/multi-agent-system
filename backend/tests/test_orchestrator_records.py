@@ -19,6 +19,7 @@ from db.models import AgentRun, EventKind, Feature, Project, RunEvent, Task, Use
 from orchestrator.checkpoints import postgres_checkpointer
 from orchestrator.decisions import PlanDecision
 from orchestrator.records import (
+    MAX_RULES,
     STALE_AFTER,
     agent_run,
     claim_feature,
@@ -280,6 +281,18 @@ def test_rules_are_saved_once_and_read_newest_first(
     assert save_rules(factory, project_id, [("Use A", "why A"), ("Use B", "why B")], "pr/1") == 2
     assert save_rules(factory, project_id, [("Use B", "again"), ("Use C", "why C")], "pr/2") == 1
     assert project_rules(factory, project_id) == ["Use C (why C)", "Use B (why B)", "Use A (why A)"]
+
+
+def test_rules_are_deduped_by_their_words(factory: sessionmaker[Session], project_id: int) -> None:
+    """A rule saved again in other case or punctuation counts once, so repeats don't fill
+    the MAX_RULES window [F-113]."""
+    pairs = [("Use the shared Button.", "why 1"), ("use the shared button", "why 2")]
+    assert save_rules(factory, project_id, pairs, "pr/1") == 1
+    assert save_rules(factory, project_id, [("USE THE SHARED BUTTON!", "why 3")], "pr/2") == 0
+    many = [(f"Rule {n}", "w") for n in range(MAX_RULES + 5)]
+    assert save_rules(factory, project_id, many, "pr/3") == MAX_RULES + 5
+    read = project_rules(factory, project_id)
+    assert len(read) == MAX_RULES and read[0] == f"Rule {MAX_RULES + 4} (w)"
 
 
 def test_learn_from_pr_saves_rules_from_human_comments(

@@ -1,7 +1,7 @@
 ---
 name: testing-unit
 description: How unit tests work in this repo (Vitest + Testing Library, jsdom): cleanup, queries, next/link, what's not installed. Load before writing or fixing unit tests.
-when: vitest in package.json
+when: template nextjs-starter
 ---
 # Unit tests here (verified by running them)
 
@@ -36,7 +36,10 @@ expect(screen.getByRole("link", { name: "About" }).getAttribute("href")).toBe("/
 ## No jest-dom
 `@testing-library/jest-dom` isn't installed: `toBeInTheDocument`, `toHaveTextContent`
 don't exist. Use what's there:
-- presence: `screen.getByRole(...)` throws if missing; `expect(el).toBeDefined()`
+- presence: calling `screen.getByRole(...)` is the assertion (it throws if missing);
+  then check its content
+- queries, best first: getByRole > getByLabelText > getByText; getByTestId last.
+  Test what the user sees, not implementation details.
 - absence: `expect(screen.queryByText("Old")).toBeNull()`
 - text: `expect(el.textContent).toBe("Like (2)")`
 - attributes: `el.getAttribute("href")`

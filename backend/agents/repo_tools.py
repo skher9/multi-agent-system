@@ -181,10 +181,12 @@ class RepoTools:
         *,
         browser_tests: bool = True,
         context_given: bool = False,
+        has_design: bool = False,
     ) -> None:
         """browser_tests: may `run` the e2e tests (QA yes, the developer no: the browser
         tests are QA's job). context_given: the agent got <project_context>, so reading
-        its files is answered from there."""
+        its files is answered from there. has_design: the run has a Figma design (its
+        skill can be loaded)."""
         self._ws = workspace
         self._root = workspace.path.resolve()
         self._typecheck_after_edit = typecheck_after_edit
@@ -195,6 +197,7 @@ class RepoTools:
         self._calls = 0
         self._library_reads = 0
         self._skills_loaded: set[str] = set()
+        self._has_design = has_design
         self.changed_files: set[str] = set()  # for the handoff: what the agent touched
         self.deleted_files: set[str] = set()  # of those, the ones it deleted
         self._installed = False  # packages: installed on first need (see _needs_packages)
@@ -402,7 +405,7 @@ class RepoTools:
         if args.name in self._skills_loaded:
             return f"The {args.name} skill is already loaded above in this conversation."
         try:
-            body = skills.load(self._root, args.name)
+            body = skills.load(self._root, args.name, has_design=self._has_design)
         except KeyError as exc:
             raise ToolError(str(exc.args[0])) from exc
         self._skills_loaded.add(args.name)

@@ -5,6 +5,7 @@ features -> run_events (the run's timeline)
 """
 
 import logging
+import re
 import secrets
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -36,6 +37,7 @@ TITLE_MAX = 200  # features.title is String(200)
 # work; one quiet this long has died (some steps, like an install, send nothing for minutes).
 STALE_AFTER = timedelta(minutes=30)
 MAX_RULES = 20  # rules agents read per project: the newest, so the prompt stays short
+RULES_SCANNED_PER_KEPT = 3  # rows read per rule kept, so old repeats can be skipped
 
 logger = logging.getLogger(__name__)
 
@@ -287,32 +289,57 @@ def record_event(
         logger.warning("could not record a %s event (feature %d)", kind, feature_id, exc_info=True)
 
 
+def rule_key(rule: str) -> str:
+    """A rule's words, lowercased, without punctuation: "Use the shared Button." and
+    "use the shared button" are the same rule."""
+    return " ".join(re.findall(r"[a-z0-9]+", rule.lower()))
+
+
 def project_rules(factory: sessionmaker[Session], project_id: int) -> list[str]:
-    """The project's newest rules learned from human reviews, as "rule (why)" lines."""
+    """The project's newest MAX_RULES distinct rules learned from human reviews, as
+    "rule (why)" lines. A rule saved twice in different words or case counts once (its
+    newest copy), so repeats don't push older lessons out of the window."""
     with factory() as session:
-        rules = session.scalars(
+        rows = session.scalars(
             select(RepoRule)
             .where(RepoRule.project_id == project_id)
             .order_by(RepoRule.id.desc())
-            .limit(MAX_RULES)
+            .limit(MAX_RULES * RULES_SCANNED_PER_KEPT)
         )
-        return [f"{r.rule} ({r.why})" for r in rules]
+        kept: dict[str, str] = {}
+        for r in rows:
+            kept.setdefault(rule_key(r.rule), f"{r.rule} ({r.why})")
+            if len(kept) == MAX_RULES:
+                break
+        return list(kept.values())
 
 
 def save_rules(
     factory: sessionmaker[Session], project_id: int, rules: list[tuple[str, str]], source: str
 ) -> int:
-    """Save (rule, why) pairs; a rule the project already has is skipped. Returns how
-    many were new."""
+    """Save (rule, why) pairs; a rule the project already has (same words, any case or
+    punctuation) is skipped, and so is a repeat within the batch. Returns how many were
+    new."""
     if not rules:
         return 0
     with factory.begin() as session:
+        seen = {
+            rule_key(r)
+            for r in session.scalars(select(RepoRule.rule).where(RepoRule.project_id == project_id))
+        }
+        fresh = []
+        for rule, why in rules:
+            if (key := rule_key(rule)) and key not in seen:
+                seen.add(key)
+                fresh.append((rule, why))
+        if not fresh:
+            return 0
         added = session.scalars(
             insert(RepoRule)
             .values(
                 [
                     {"project_id": project_id, "rule": rule, "why": why, "source": source}
-                    for rule, why in rules
+                    for rule, why in fresh
                 ]
             )
             .on_conflict_do_nothing(constraint="uq_repo_rules_project_id_rule")

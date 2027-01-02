@@ -5,20 +5,22 @@
 How good is the code an agent's pull request adds? Five areas, each scored 1 to 10. The
 examples come from real agent PRs on the demo repo (skher9/agent-playground).
 
-**The bar:** every area 7 or more. Below 6 in any area, the PR goes back. Above 7 is
-taste: say it as a suggestion, never as a reason to send the PR back.
+**Two lines.** Below 6 in any area: the PR goes back to be fixed. 6 or more in every
+area: it is not sent back, and anything that would improve it is a suggestion. (7 or
+more in every area is the quality bar the grader measures against.)
 
 What the numbers mean, in every area:
 
 - **9-10:** a strong senior engineer would approve it as is and learn nothing from
   rewriting it.
 - **7-8:** a senior would approve it. Any comments are "could also", not "must".
-- **5-6:** works, but a senior would ask for changes before merging.
+- **6:** works; a senior would merge it, with a few "should" comments.
+- **5:** works, but a senior would ask for changes before merging.
 - **3-4:** works by luck, or only for the happy path. Several things need fixing.
 - **1-2:** broken, unsafe, or not what the ticket asked for.
 
 Score only what the PR adds or changes, against this repo's own patterns, not a style
-the grader prefers. A small PR can score 9: size is not quality.
+you prefer. A small PR can score 9: size is not quality.
 
 ---
 
@@ -43,8 +45,8 @@ Do the tests prove the criteria, and will they catch a regression?
 - **4:** Tests exist but check that things render, not that they behave. Or they'd pass
   with the feature broken.
 - **7:** Each criterion has a test that fails if the behaviour breaks. Some repetition:
-  the same setup copied into every test, or unit and browser tests checking the same
-  thing.
+  the same setup copied into every test, or unit and browser tests making the same
+  assertions.
   *Example: KAN-11's FAQ tests check each answer is hidden until clicked, but copy the
   four questions and answers into the test instead of sharing them with the page.*
 - **9:** Each criterion and edge case tested once, at the right level (logic in unit
@@ -93,13 +95,13 @@ Does it behave well when things go wrong, for every user?
 
 ---
 
-## What the grader returns
+## What a grade returns (reviewer and grader)
 
 For each area: a score, one sentence on why, and the change that would raise it by one
 point (the most important one, not a list). Then:
 
-- **must fix:** problems that put an area below 6. These go back to the developer.
+- **must fix:** problems that put an area below 6.
 - **suggestions:** everything else. These go on the PR as comments only.
 
-The grader names the file and line for every point, and quotes the code. A point it
+Every point names the file and line, and quotes the code. A point it
 can't tie to a line doesn't count.

@@ -44,9 +44,10 @@ def context_files(root: Path) -> list[str]:
     return [name for name in CONTEXT_FILES if repo_paths.is_file(root, name)]
 
 
-def project_context(root: Path, tracked_files: list[str]) -> str:
+def project_context(root: Path, tracked_files: list[str], *, has_design: bool = False) -> str:
     """The <project_context> block: stack and scripts, the config files themselves,
-    the repo's own instructions, and the file tree."""
+    the repo's own instructions, the file tree, and the skills (has_design: the run has
+    a Figma design, so its skill is listed)."""
     parts = ["<project_context>", _stack(root)]
     for name in context_files(root):
         if name == "package.json":
@@ -62,7 +63,7 @@ def project_context(root: Path, tracked_files: list[str]) -> str:
     if len(tracked_files) > MAX_TREE_FILES:
         tree += f"\n... ({len(tracked_files) - MAX_TREE_FILES} more; use list_files)"
     parts.append(f"<file_tree>\n{escape(tree)}\n</file_tree>")
-    if catalog := skills.catalog(root):
+    if catalog := skills.catalog(root, has_design=has_design):
         parts.append(catalog)
     parts.append("</project_context>")
     return "\n\n".join(parts)
