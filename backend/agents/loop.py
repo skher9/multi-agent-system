@@ -103,16 +103,36 @@ def unwrap_lists(value: Any) -> Any:
     return value
 
 
-def _clear_old_tool_results(messages: list[dict[str, Any]]) -> None:
+def _clear_old_tool_results(messages: list[dict[str, Any]]) -> list[str]:
     """Once the conversation is big, blank all but the newest tool results (Anthropic's
     tool-result clearing): the calls stay, so the agent knows what it did and can ask
-    again. Nothing happens below the threshold, so the cached prefix is reused."""
+    again. Nothing happens below the threshold, so the cached prefix is reused.
+    Returns the paths of the read_file results it cleared."""
     if sum(len(str(m.get("content") or "")) for m in messages) < CLEAR_ABOVE_CHARS:
-        return
+        return []
+    cleared: set[str] = set()
     results = [m for m in messages if m.get("role") == "tool"]
     for message in results[:-KEEP_TOOL_RESULTS]:
         if len(str(message.get("content") or "")) > len(CLEARED):
             message["content"] = CLEARED
+            cleared.add(str(message.get("tool_call_id")))
+    return _read_paths(messages, cleared)
+
+
+def _read_paths(messages: list[dict[str, Any]], call_ids: set[str]) -> list[str]:
+    """The paths the read_file calls with these ids asked for."""
+    paths = []
+    for message in messages:
+        for call in message.get("tool_calls") or []:
+            if call.get("id") not in call_ids or call["function"]["name"] != "read_file":
+                continue
+            try:
+                path = json.loads(call["function"].get("arguments") or "{}").get("path")
+            except (json.JSONDecodeError, AttributeError):
+                continue
+            if isinstance(path, str):
+                paths.append(path)
+    return paths
 
 
 def _code_for_event(tool: str, arguments: str) -> dict[str, Any]:
@@ -160,12 +180,15 @@ def run_agent[T: BaseModel](
     on_event: EventSink = ignore_events,
     senior: bool = False,
     strong_reason: str | None = None,
+    forget_reads: Callable[[list[str]], None] | None = None,
 ) -> T:
     """Run the loop and return the model's validated answer.
 
     strong_reason: why routing put this turn on the strong model (None: the standard
     one). On trouble (TROUBLE_REJECTIONS rejected answers, or the stuck detector firing)
-    the turn switches to the strong model for the rest of its calls."""
+    the turn switches to the strong model for the rest of its calls.
+    forget_reads: told which files' read_file results were cleared to save space
+    (RepoTools.forget_reads), so reading them again isn't refused."""
     extra = {ASK_SENIOR: AskSenior} if senior else {}
     all_tools = [*tools, *definitions({**extra, FINISH: answer})]
     messages: list[dict[str, Any]] = [
@@ -194,7 +217,8 @@ def run_agent[T: BaseModel](
 
     while rounds < max_tool_calls + grace + EXTRA_ROUNDS:
         rounds += 1
-        _clear_old_tool_results(messages)
+        if (cleared := _clear_old_tool_results(messages)) and forget_reads is not None:
+            forget_reads(cleared)
         response = router.complete(
             role=role,
             messages=messages,

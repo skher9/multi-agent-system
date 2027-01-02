@@ -1116,7 +1116,7 @@
        "Open the home page"
       ],
       "title": "Home page shows a 'Like (0)' button when first opened",
-      "video": "https://api-production-0731.up.railway.app/recordings/EHdObqLUohrhB6CFFgFXx11dqIilmDX7/1.webm",
+      "video": "/recordings/EHdObqLUohrhB6CFFgFXx11dqIilmDX7/1.webm",
       "passed": true,
       "seconds": 30.9,
       "expected": "A button labelled 'Like (0)' is visible.",
@@ -1129,7 +1129,7 @@
        "Click the 'Like (0)' button once"
       ],
       "title": "One click on the Like button makes it read 'Like (1)'",
-      "video": "https://api-production-0731.up.railway.app/recordings/EHdObqLUohrhB6CFFgFXx11dqIilmDX7/2.webm",
+      "video": "/recordings/EHdObqLUohrhB6CFFgFXx11dqIilmDX7/2.webm",
       "passed": true,
       "seconds": 30.3,
       "expected": "The button now reads 'Like (1)'.",
@@ -1143,7 +1143,7 @@
        "Click the Like button again"
       ],
       "title": "Two clicks on the Like button make it read 'Like (2)'",
-      "video": "https://api-production-0731.up.railway.app/recordings/EHdObqLUohrhB6CFFgFXx11dqIilmDX7/3.webm",
+      "video": "/recordings/EHdObqLUohrhB6CFFgFXx11dqIilmDX7/3.webm",
       "passed": true,
       "seconds": 33.9,
       "expected": "The button reads 'Like (2)'.",
@@ -1156,7 +1156,7 @@
        "Click the Like button three times"
       ],
       "title": "The Like count keeps rising on further clicks",
-      "video": "https://api-production-0731.up.railway.app/recordings/EHdObqLUohrhB6CFFgFXx11dqIilmDX7/4.webm",
+      "video": "/recordings/EHdObqLUohrhB6CFFgFXx11dqIilmDX7/4.webm",
       "passed": true,
       "seconds": 33.3,
       "expected": "The button reads 'Like (3)'.",
@@ -1170,7 +1170,7 @@
        "Reload the page"
       ],
       "title": "Reloading the page resets the count to 'Like (0)'",
-      "video": "https://api-production-0731.up.railway.app/recordings/EHdObqLUohrhB6CFFgFXx11dqIilmDX7/5.webm",
+      "video": "/recordings/EHdObqLUohrhB6CFFgFXx11dqIilmDX7/5.webm",
       "passed": true,
       "seconds": 8.2,
       "expected": "After the reload the button reads 'Like (0)' again.",
@@ -1185,7 +1185,7 @@
        "Click the 'Like (0)' button once"
       ],
       "title": "The Like button still counts clicks after a reload",
-      "video": "https://api-production-0731.up.railway.app/recordings/EHdObqLUohrhB6CFFgFXx11dqIilmDX7/6.webm",
+      "video": "/recordings/EHdObqLUohrhB6CFFgFXx11dqIilmDX7/6.webm",
       "passed": true,
       "seconds": 7.8,
       "expected": "The button reads 'Like (1)'.",

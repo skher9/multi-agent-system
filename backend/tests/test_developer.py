@@ -80,6 +80,27 @@ def test_cannot_finish_without_a_test(origin: str, fake_checks: list[list[str]])
     assert "at least one test file" in errors[2]
 
 
+def test_deleting_a_test_does_not_satisfy_require_test(
+    origin: str,  # noqa: F811
+    fake_checks: list[list[str]],
+) -> None:
+    """Deleting a failing test was accepted as "done" [F-38]."""
+    with Workspace.clone(origin) as ws:
+        (ws.path / "old.test.tsx").write_text("t\n")
+        git("add", ".", cwd=ws.path)
+        git("commit", "--quiet", "-m", "a test", cwd=ws.path)
+        script = Script(
+            reply(call("create_file", {"path": "src/app/contact/page.tsx", "content": "x\n"})),
+            reply(call("delete_file", {"path": "old.test.tsx"})),
+            reply(call("finish", {"summary": "deleted the test"})),
+            reply(call("create_file", {"path": "src/app/contact/page.test.tsx", "content": "t"})),
+            reply(call("finish", {"summary": "page and test"})),
+        )
+        assert build(script, ws).summary == "page and test"
+    errors = [m["content"] for m in script.sent[-1]["messages"] if m["role"] == "tool"]
+    assert "at least one test file" in errors[2]
+
+
 def test_failed_install_stops_before_any_model_call(
     origin: str,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,

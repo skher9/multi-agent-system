@@ -96,7 +96,25 @@ MAX_HANDOFF_CHARS = 40_000  # all handed-over files together (~10k tokens)
 def file_blocks(root: Path, paths: list[str]) -> str:
     """Files' current contents as <file> blocks, for handing work from one agent to the
     next. Paths that aren't text files in the repo are skipped."""
-    blocks: list[str] = []
+    blocks = [
+        f'<file path="{attr(rel)}">\n{escape(text.rstrip())}\n</file>'
+        if text is not None
+        else f'<file path="{attr(rel)}">(too long to include; read_file it)</file>'
+        for rel, text in _handoff(root, paths)
+    ]
+    return "\n".join(blocks)
+
+
+def given_in_full(root: Path, paths: list[str]) -> list[str]:
+    """The paths file_blocks includes in full: only these may be marked as given
+    (RepoTools.mark_given), or the agent can't read the ones that didn't fit."""
+    return [rel for rel, text in _handoff(root, paths) if text is not None]
+
+
+def _handoff(root: Path, paths: list[str]) -> list[tuple[str, str | None]]:
+    """(path, text) for each readable text file, in order; text is None once the files
+    before it used up MAX_HANDOFF_CHARS."""
+    handed: list[tuple[str, str | None]] = []
     used = 0
     for rel in paths:
         try:
@@ -104,8 +122,8 @@ def file_blocks(root: Path, paths: list[str]) -> str:
         except (repo_paths.OutsideRepo, OSError, UnicodeDecodeError):
             continue
         if used + len(text) > MAX_HANDOFF_CHARS:
-            blocks.append(f'<file path="{attr(rel)}">(too long to include; read_file it)</file>')
+            handed.append((rel, None))
             continue
         used += len(text)
-        blocks.append(f'<file path="{attr(rel)}">\n{escape(text.rstrip())}\n</file>')
-    return "\n".join(blocks)
+        handed.append((rel, text))
+    return handed

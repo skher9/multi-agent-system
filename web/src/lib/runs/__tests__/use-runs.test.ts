@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { type Run, statusOf } from "@/lib/runs/use-runs";
+import { refreshDelay, type Run, statusOf } from "@/lib/runs/use-runs";
 
 const run = (status: string) => ({ status }) as Run;
 
@@ -19,5 +19,17 @@ describe("statusOf", () => {
       tone: "plain",
       group: "stopped",
     });
+  });
+});
+
+describe("refreshDelay", () => {
+  it("asks often only while a run is live", () => {
+    expect(refreshDelay([run("running"), run("failed")])).toBe(10_000);
+    expect(refreshDelay([run("ready_to_merge"), run("stalled")])).toBe(60_000);
+    expect(refreshDelay([])).toBe(60_000);
+  });
+
+  it("backs off after an error", () => {
+    expect(refreshDelay(undefined)).toBe(30_000);
   });
 });

@@ -9,7 +9,8 @@
                                                         |
                                                      approve -> create_subtasks -> develop
                                                           develop -> verify -> open_pr
-    (develop and verify each go to post_problem -> end if a human must look)
+    (plan, develop, verify and fix each go to post_problem -> end if a human must look,
+     and so does a plan sent back more than MAX_REVISIONS times)
                                                                                     |
                                end <- post_review <- approved / out of fixes <- review <- open_pr
                                                                     |              ^
@@ -54,6 +55,13 @@ Update = dict[str, Any]
 # Marks the subtasks we create, so a resumed run finds them instead of making duplicates.
 SUBTASK_LABEL = "mas-agent"
 MAX_FIXES = 2  # review -> fix rounds before a human takes over
+MAX_REVISIONS = 3  # plans a human may send back before a human takes over the ticket
+
+
+class PipelineStop(Exception):  # noqa: N818  (a stop for a human, not a crash)
+    """The work can't go on as set up (no Figma access, nothing was changed, the install
+    failed): the node that hit it hands the message to post_problem, which tells the
+    ticket, instead of the run crashing."""
 
 
 class RunInput(TypedDict):
@@ -90,6 +98,10 @@ class RunState(RunInput):
     fixes: int  # how many fix rounds so far
     plan_decision: dict[str, Any]  # the latest PlanDecision as a dict
     plan_feedback: str  # a human's feedback on the previous plan, for the planner
+    revisions: int  # how many times a human sent the plan back
+    # Why the run stopped for a human, set by the node that stopped (plan, develop, verify,
+    # fix, await_plan_approval); "" while all is well. post_problem posts only this.
+    problem: str
 
 
 @dataclass(frozen=True)
@@ -122,6 +134,8 @@ class RunContext:
     # finished branch, the fixer if it fails, then QA's browser tests; commits and pushes.
     # Records its own agent runs (fixer, qa), since it may start one or two.
     make_verify: Callable[[str, TicketSpec, Plan, str, str], VerifyResult]
+    # The run's page on the website, where a human answers a paused plan ("" = none)
+    run_page: str = ""
 
 
 def fetch_ticket(state: RunState, runtime: Runtime[RunContext]) -> Update:
@@ -150,14 +164,21 @@ def post_questions(state: RunState, runtime: Runtime[RunContext]) -> Update:
 
 def plan(state: RunState, runtime: Runtime[RunContext]) -> Update:
     ctx = runtime.context
-    with ctx.agent_run("planner") as run_id:
-        result, commit_sha = ctx.make_plan(
-            TicketSpec.model_validate(state["spec"]), state.get("plan_feedback", ""), run_id
-        )
-    return {"plan": result.model_dump(), "commit_sha": commit_sha}
+    try:
+        with ctx.agent_run("planner") as run_id:
+            result, commit_sha = ctx.make_plan(
+                TicketSpec.model_validate(state["spec"]), state.get("plan_feedback", ""), run_id
+            )
+    except PipelineStop as stop:
+        return {"problem": str(stop)}
+    return {"plan": result.model_dump(), "commit_sha": commit_sha, "problem": ""}
 
 
-def route_after_plan(state: RunState) -> Literal["post_conflicts", "post_plan", "create_subtasks"]:
+def route_after_plan(
+    state: RunState,
+) -> Literal["post_problem", "post_conflicts", "post_plan", "create_subtasks"]:
+    if state.get("problem"):
+        return "post_problem"
     if state["plan"]["conflicts"]:
         return "post_conflicts"
     return "post_plan" if state.get("approve_plan") else "create_subtasks"
@@ -166,7 +187,7 @@ def route_after_plan(state: RunState) -> Literal["post_conflicts", "post_plan", 
 def post_plan(state: RunState, runtime: Runtime[RunContext]) -> Update:
     """Put the plan on the ticket for a human to approve. Separate from the pause, because
     a paused node runs again from the top when the answer comes: this posts only once."""
-    comment = plan_comment(Plan.model_validate(state["plan"]))
+    comment = plan_comment(Plan.model_validate(state["plan"]), runtime.context.run_page)
     comment_id = runtime.context.jira.add_comment(state["ticket_key"], comment)
     return {"outcome": "waiting_for_plan_approval", "comment_id": comment_id}
 
@@ -174,14 +195,28 @@ def post_plan(state: RunState, runtime: Runtime[RunContext]) -> Update:
 def await_plan_approval(state: RunState) -> Update:
     """Stop here until a human answers. interrupt() saves the run and ends it; resuming
     with Command(resume={"decision": ...}) makes interrupt() return that answer."""
-    answer = PlanDecision.model_validate(interrupt({"waiting_for": "plan_approval"}))
+    revisions = state.get("revisions", 0)
+    # The revision number lets a decision about an older plan be refused (runner.py)
+    asked = {"waiting_for": "plan_approval", "revision": revisions}
+    answer = PlanDecision.model_validate(interrupt(asked))
     update: Update = {"plan_decision": answer.model_dump(), "plan_feedback": answer.feedback}
     if answer.decision == "reject":
         update["outcome"] = "plan_rejected"
+    elif answer.decision == "revise":
+        update["revisions"] = revisions + 1
+        if revisions + 1 > MAX_REVISIONS:
+            update["problem"] = (
+                f"The plan was sent back {MAX_REVISIONS} times and still isn't right."
+                " A human should pick the ticket up from here."
+            )
     return update
 
 
-def route_after_approval(state: RunState) -> Literal["create_subtasks", "plan", "__end__"]:
+def route_after_approval(
+    state: RunState,
+) -> Literal["post_problem", "create_subtasks", "plan", "__end__"]:
+    if state.get("problem"):
+        return "post_problem"
     decision = state["plan_decision"]["decision"]
     if decision == "approve":
         return "create_subtasks"
@@ -211,46 +246,54 @@ def create_subtasks(state: RunState, runtime: Runtime[RunContext]) -> Update:
 
 def develop(state: RunState, runtime: Runtime[RunContext]) -> Update:
     ctx = runtime.context
-    with ctx.agent_run("developer") as run_id:
-        dev, branch, head_sha = ctx.make_code(
-            state["ticket_key"],
-            TicketSpec.model_validate(state["spec"]),
-            Plan.model_validate(state["plan"]),
-            state["commit_sha"],
-            run_id,
-        )
-    return {"dev": dev.model_dump(), "branch": branch, "head_sha": head_sha, "outcome": "pushed"}
+    try:
+        with ctx.agent_run("developer") as run_id:
+            dev, branch, head_sha = ctx.make_code(
+                state["ticket_key"],
+                TicketSpec.model_validate(state["spec"]),
+                Plan.model_validate(state["plan"]),
+                state["commit_sha"],
+                run_id,
+            )
+    except PipelineStop as stop:
+        return {"problem": str(stop)}
+    return {
+        "dev": dev.model_dump(),
+        "branch": branch,
+        "head_sha": head_sha,
+        "outcome": "pushed",
+        "problem": dev.problem or "",
+    }
 
 
 def route_after_develop(state: RunState) -> Literal["post_problem", "verify"]:
-    return "post_problem" if state["dev"].get("problem") else "verify"
+    return "post_problem" if state.get("problem") else "verify"
 
 
 def verify(state: RunState, runtime: Runtime[RunContext]) -> Update:
     """Check the finished branch before anyone sees it: gate, fixer, QA."""
-    result = runtime.context.make_verify(
-        state["ticket_key"],
-        TicketSpec.model_validate(state["spec"]),
-        Plan.model_validate(state["plan"]),
-        state["branch"],
-        state["commit_sha"],
-    )
-    update: Update = {"verify": result.model_dump()}
+    try:
+        result = runtime.context.make_verify(
+            state["ticket_key"],
+            TicketSpec.model_validate(state["spec"]),
+            Plan.model_validate(state["plan"]),
+            state["branch"],
+            state["commit_sha"],
+        )
+    except PipelineStop as stop:
+        return {"problem": str(stop)}
+    update: Update = {"verify": result.model_dump(), "problem": result.problem or ""}
     return update if result.problem else {**update, "head_sha": result.head_sha}
 
 
 def route_after_verify(state: RunState) -> Literal["post_problem", "open_pr"]:
-    return "post_problem" if state["verify"].get("problem") else "open_pr"
+    return "post_problem" if state.get("problem") else "open_pr"
 
 
 def post_problem(state: RunState, runtime: Runtime[RunContext]) -> Update:
-    """An agent stopped because the work can't be finished as planned: tell the ticket."""
-    problem = (
-        state.get("fix_dev", {}).get("problem")
-        or state.get("verify", {}).get("problem")
-        or state["dev"]["problem"]
-    )
-    comment = problem_comment(problem)
+    """The work can't be finished as planned: tell the ticket why. Only the problem of
+    the node that just stopped, never an older one still in the state."""
+    comment = problem_comment(state["problem"])
     comment_id = runtime.context.jira.add_comment(state["ticket_key"], comment)
     return {"outcome": "needs_human", "comment_id": comment_id}
 
@@ -313,21 +356,25 @@ def route_after_review(state: RunState) -> Literal["fix", "post_review"]:
 
 def fix(state: RunState, runtime: Runtime[RunContext]) -> Update:
     ctx = runtime.context
-    with ctx.agent_run("developer") as run_id:
-        dev, head_sha = ctx.make_fix(
-            state["ticket_key"],
-            TicketSpec.model_validate(state["spec"]),
-            Plan.model_validate(state["plan"]),
-            Review.model_validate(state["review"]),
-            state["branch"],
-            run_id,
-        )
-    update: Update = {"fix_dev": dev.model_dump(), "fixes": state.get("fixes", 0) + 1}
+    fixes = state.get("fixes", 0) + 1
+    try:
+        with ctx.agent_run("developer") as run_id:
+            dev, head_sha = ctx.make_fix(
+                state["ticket_key"],
+                TicketSpec.model_validate(state["spec"]),
+                Plan.model_validate(state["plan"]),
+                Review.model_validate(state["review"]),
+                state["branch"],
+                run_id,
+            )
+    except PipelineStop as stop:
+        return {"problem": str(stop), "fixes": fixes}
+    update: Update = {"fix_dev": dev.model_dump(), "fixes": fixes, "problem": dev.problem or ""}
     return update if dev.problem else {**update, "head_sha": head_sha}
 
 
 def route_after_fix(state: RunState) -> Literal["post_problem", "review"]:
-    return "post_problem" if state["fix_dev"].get("problem") else "review"
+    return "post_problem" if state.get("problem") else "review"
 
 
 def post_review(state: RunState, runtime: Runtime[RunContext]) -> Update:

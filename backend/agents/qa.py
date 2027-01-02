@@ -21,12 +21,13 @@ finishing right after a passing run reuses its result.
 
 import hashlib
 import json
+import re
 from pathlib import Path
 from typing import Self
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from agents import recordings
+from agents import recordings, repo_paths
 from agents.loop import EventSink, ignore_events, run_agent
 from agents.planner import Plan
 from agents.recordings import BrowserTest
@@ -107,7 +108,8 @@ class CaseResult(BaseModel):
     title: str
     steps: list[str]
     expected: str
-    passed: bool
+    # None: not verified (no Playwright report, only the exit code was known)
+    passed: bool | None
     seconds: float = 0.0
     video: str = ""  # link to the recording; empty: none was kept
     error: str = ""  # the failing check, when it failed
@@ -148,8 +150,12 @@ def qa_ticket(
             note = "" if fresh else "(no test file changed since the last run: same result)\n"
             return f"{note}exit code {exit_code}\n{output}"
         if name in WRITE_TOOLS:
-            path = str(json.loads(arguments or "{}").get("path", ""))
-            if not path.startswith(E2E_DIR) or ".." in path:
+            try:
+                args = json.loads(arguments or "{}")
+            except json.JSONDecodeError as exc:  # e.g. cut off at the output limit
+                return f"ERROR: bad arguments for {name}: {exc}"
+            path = args.get("path") if isinstance(args, dict) else None
+            if not isinstance(path, str) or not path.startswith(E2E_DIR) or ".." in path:
                 return f"ERROR: you can only change files in {E2E_DIR}; report app bugs instead."
             return tools.call(name, arguments)
         if name in READ_ONLY_TOOLS:
@@ -169,10 +175,11 @@ def qa_ticket(
             *definitions({"run_e2e": RunE2e}),
         ],
         handle=handle,
-        answer=_checked_finish(work, tools, e2e),
+        answer=_checked_finish(work, tools, e2e, workspace.path),
         max_tool_calls=MAX_TOOL_CALLS,
         max_tokens=MAX_OUTPUT_TOKENS,
         on_event=on_event,
+        forget_reads=tools.forget_reads,
         senior=True,  # may ask the escalation model for advice when stuck
     )
     if summary := tools.time_summary():
@@ -222,38 +229,52 @@ class _Work:
         the run doesn't back them up."""
         if tests is None:
             # No report to read (the run couldn't be recorded): only the exit code is
-            # known, so a failing run fails the cases of the criteria the bugs name
+            # known. The criteria the bugs name fail; nothing else is verified.
             broken = {bug.criterion for bug in bugs} if exit_code != 0 else set()
-            found = {
-                c.title: BrowserTest(c.title, "", c.criterion not in broken) for c in self.cases
-            }
-        else:
-            found = {test.title: test for test in tests}
-            if missing := [c.title for c in self.cases if c.title not in found]:
-                names = "\n".join(f"- {title}" for title in missing)
-                raise ValueError(
-                    "these test cases have no browser test with exactly their title "
-                    f"(write one, or change the cases with {PLAN_CASES}):\n{names}"
-                )
+            self.results = [
+                self._result(c, False if c.criterion in broken else None) for c in self.cases
+            ]
+            self.videos = [None] * len(self.cases)
+            return
+        titles = [test.title for test in tests]
+        if twice := sorted({t for t in titles if titles.count(t) > 1}):
+            raise ValueError(f"these browser tests share a title; give each its own: {twice}")
+        found = {test.title: test for test in tests}
+        if missing := [c.title for c in self.cases if c.title not in found]:
+            names = "\n".join(f"- {title}" for title in missing)
+            raise ValueError(
+                "these test cases have no browser test with exactly their title "
+                f"(write one, or change the cases with {PLAN_CASES}):\n{names}"
+            )
+        if skipped := [c.title for c in self.cases if found[c.title].skipped]:
+            raise ValueError(f"these tests were skipped; every case must really run: {skipped}")
         failed = {c.criterion for c in self.cases if not found[c.title].passed}
         if unexplained := sorted(failed - {bug.criterion for bug in bugs}):
+            flaky = [c.title for c in self.cases if found[c.title].flaky]
             raise ValueError(
-                f"the tests for criterion {unexplained} fail and no bug explains them. "
-                "Fix your tests, or if the app is wrong, list the bugs."
+                f"the tests for criterion {unexplained} fail and no bug explains them"
+                + (f" (flaky: failed, then passed on a retry: {flaky})" if flaky else "")
+                + ". Fix your tests, or if the app is wrong, list the bugs."
             )
         self.results = [
-            CaseResult(
-                criterion=c.criterion,
-                title=c.title,
-                steps=c.steps,
-                expected=c.expected,
-                passed=found[c.title].passed,
-                seconds=found[c.title].seconds,
-                error=found[c.title].error,
-            )
+            self._result(c, found[c.title].passed, found[c.title].seconds, found[c.title].error)
             for c in self.cases
         ]
         self.videos = [found[c.title].video for c in self.cases]
+
+    @staticmethod
+    def _result(
+        case: TestCase, passed: bool | None, seconds: float = 0.0, error: str = ""
+    ) -> CaseResult:
+        return CaseResult(
+            criterion=case.criterion,
+            title=case.title,
+            steps=case.steps,
+            expected=case.expected,
+            passed=passed,
+            seconds=seconds,
+            error=error,
+        )
 
 
 class _E2eRuns:
@@ -290,7 +311,7 @@ class _E2eRuns:
         return digest.hexdigest()
 
 
-def _checked_finish(work: _Work, tools: RepoTools, e2e: _E2eRuns) -> type[QaFinish]:
+def _checked_finish(work: _Work, tools: RepoTools, e2e: _E2eRuns, root: Path) -> type[QaFinish]:
     """QaFinish plus the checks that need the repo: they run each time QA calls finish."""
 
     class CheckedFinish(QaFinish):
@@ -302,6 +323,11 @@ def _checked_finish(work: _Work, tools: RepoTools, e2e: _E2eRuns) -> type[QaFini
                 raise ValueError(f"save the test cases with {PLAN_CASES} first")
             if not any(p.startswith(E2E_DIR) for p in tools.changed_files):
                 raise ValueError(f"write at least one browser test in {E2E_DIR} first")
+            if marked := _not_really_run(root, tools.changed_files):
+                raise ValueError(
+                    "remove test.skip, test.fixme, test.fail and .only from these files: "
+                    f"every case must really run: {marked}"
+                )
             exit_code, output, _fresh = e2e.run()
             if exit_code != 0 and not self.bugs:
                 raise ValueError(
@@ -314,16 +340,41 @@ def _checked_finish(work: _Work, tools: RepoTools, e2e: _E2eRuns) -> type[QaFini
     return CheckedFinish
 
 
+# test.skip(...), test.fixme, test.describe.only, it.only(...): a case that doesn't run
+NOT_RUN = re.compile(r"\b(?:test|it|describe)(?:\.describe)?\.(?:skip|fixme|fail|only)\b")
+
+
+def _not_really_run(root: Path, changed: set[str]) -> list[str]:
+    """QA's e2e files that skip, only-run or expect-to-fail a test."""
+    marked = []
+    for rel in sorted(p for p in changed if p.startswith(E2E_DIR)):
+        try:
+            text = repo_paths.read_text(root, rel, errors="replace")
+        except (repo_paths.OutsideRepo, OSError):
+            continue  # deleted
+        if NOT_RUN.search(text):
+            marked.append(rel)
+    return marked
+
+
 def qa_markdown(report: QaReport, criteria: list[str]) -> str:
     """The QA section of the PR body: every test case, its result and its recording."""
-    passed = sum(case.passed for case in report.cases)
-    failed = len(report.cases) - passed
+    passed = sum(case.passed is True for case in report.cases)
+    failed = sum(case.passed is False for case in report.cases)
+    unverified = len(report.cases) - passed - failed
     recorded = any(case.video for case in report.cases)
     lines = [
         f"{len(report.cases)} test case{'' if len(report.cases) == 1 else 's'} run in a real "
         f"browser: {passed} passed"
         + (f", {failed} failed" if failed else "")
+        + (f", {unverified} not verified" if unverified else "")
         + "."
+        + (
+            " The run left no test report, so only its exit code is known: check the "
+            "not-verified cases by hand."
+            if unverified
+            else ""
+        )
         + (" Each one was recorded: watch the browser do the steps." if recorded else ""),
         "",
         "| # | Test case | Criterion | Result | Recording |",
@@ -331,7 +382,7 @@ def qa_markdown(report: QaReport, criteria: list[str]) -> str:
     ]
     for number, case in enumerate(report.cases, 1):
         watch = f"[▶ Watch ({case.seconds:.0f}s)]({case.video})" if case.video else "–"
-        mark = "✅" if case.passed else "❌"
+        mark = {True: "✅", False: "❌", None: "⚠️ not verified"}[case.passed]
         lines.append(f"| {number} | {_cell(case.title)} | {case.criterion} | {mark} | {watch} |")
     lines += ["", "<details><summary>Steps of each test case</summary>", ""]
     for number, case in enumerate(report.cases, 1):

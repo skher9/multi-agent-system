@@ -71,7 +71,49 @@ def test_scan_catches(line: str) -> None:
     "line", ["const rest = items.slice(1)", "// the form keeps the existing value", "skip-link"]
 )
 def test_scan_leaves_ordinary_code_alone(line: str) -> None:
-    assert scan(added_lines(f"+++ b/a.ts\n+{line}\n")) == {"placeholders": [], "secrets": []}
+    assert scan(added_lines(f"+++ b/a.ts\n+{line}\n")) == {
+        "placeholders": [],
+        "secrets": [],
+        "shortcuts": [],
+    }
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'it.skip("renders", () => {})',
+        'test.only("renders", () => {})',
+        'describe.only("page", () => {})',
+        'it.todo("later")',
+        'xit("renders", () => {})',
+        "// @ts-ignore",
+        "// eslint-disable-next-line no-console",
+        "} catch (error) {}",
+        "} catch {}",
+    ],
+)
+def test_gate_fails_on_new_skip_or_only(line: str) -> None:
+    """Skipping a test or silencing a check isn't fixing the code [F-38, F-115]."""
+    assert scan(added_lines(f"+++ b/a.test.ts\n+{line}\n"))["shortcuts"]
+
+
+def test_gate_fails_on_unplanned_test_deletion(
+    origin: str,  # noqa: F811
+    fake_checks: list[list[str]],  # noqa: F811
+) -> None:
+    with Workspace.clone(origin) as ws:
+        (ws.path / "a.test.ts").write_text("test('x', () => {})\n")
+        (ws.path / "old.test.ts").write_text("test('y', () => {})\n")
+        git("add", ".", cwd=ws.path)
+        git("commit", "--quiet", "-m", "tests", cwd=ws.path)
+        base = ws.head_sha()
+        (ws.path / "a.test.ts").unlink()
+        (ws.path / "old.test.ts").unlink()
+        result = run_gate(RepoTools(ws), ws, base, {"old.test.ts"})
+    assert result.passed["deleted tests"] is False
+    assert result.failures[-1].endswith(
+        "doesn't delete (fix the code or the test instead):\na.test.ts"
+    )
 
 
 def test_run_gate_reports_each_check_and_scan(
@@ -84,13 +126,15 @@ def test_run_gate_reports_each_check_and_scan(
         (ws.path / "a.ts").write_text("// TODO: implement\n")
         git("add", ".", cwd=ws.path)
         git("commit", "--quiet", "-m", "x", cwd=ws.path)
-        result = run_gate(RepoTools(ws), ws, base)
+        result = run_gate(RepoTools(ws), ws, base, set())
     assert result.passed == {
         "lint": False,
         "typecheck": True,
         "unit tests": True,
         "placeholders": False,
         "secrets": True,
+        "shortcuts": True,
+        "deleted tests": True,
     }
     assert not result.ok
     assert result.failures[1].startswith("placeholders found in added lines:\na.ts:")
@@ -114,9 +158,9 @@ def test_the_gate_builds_the_app_when_the_repo_has_a_build_script(
     monkeypatch.setattr(quality, "run_scanners", lambda workspace, files: None)
     with Workspace.clone(origin) as ws:
         base = ws.head_sha()
-        no_script = run_gate(RepoTools(ws), ws, base)
+        no_script = run_gate(RepoTools(ws), ws, base, set())
         (ws.path / "package.json").write_text('{"scripts": {"build": "next build"}}')
-        result = run_gate(RepoTools(ws), ws, base)
+        result = run_gate(RepoTools(ws), ws, base, set())
     assert "build" not in no_script.passed and no_script.ok
     assert commands[-4:] == ["pnpm lint", "pnpm typecheck", "pnpm test", "pnpm build"]
     assert result.passed["build"] is False and result.passed["lint"] is True
@@ -186,6 +230,7 @@ def report(folder: Path, failed: tuple[str, ...] = (), skip: tuple[str, ...] = (
         video.write_bytes(b"webm")
         inside = f"/mas-recordings/{video.relative_to(folder)}"
         result = {
+            "status": "failed" if title in failed else "passed",
             "duration": 1500,
             "errors": [{"message": "expected thanks"}] if title in failed else [],
             "attachments": [{"name": "video", "path": inside}],
@@ -238,7 +283,10 @@ def test_qa_writes_only_e2e_tests_and_they_must_pass(
         )
         assert not (ws.path / "src/app/page.tsx").exists()
     assert files == ["e2e/contact.spec.ts"]
-    assert [case.passed for case in result.cases] == [True, True]
+    # No Playwright report: the exit code alone proves nothing per case [F-40]
+    assert [case.passed for case in result.cases] == [None, None]
+    table = qa_markdown(result, SPEC.acceptance_criteria)
+    assert "0 passed, 2 not verified." in table and "| ⚠️ not verified |" in table
     assert videos == [None, None]  # nothing was recorded here
     results = [m["content"] for m in script.sent[-1]["messages"] if m["role"] == "tool"]
     assert results[0].startswith("ERROR: you can only change files in e2e/")
@@ -328,6 +376,94 @@ def test_qa_results_come_from_the_report_not_the_agent(
     assert f"- Criterion 2: Send does nothing (`{thanks}`)" in table
 
 
+def test_qa_finish_refuses_skip_or_only_in_e2e_files(
+    origin: str,  # noqa: F811
+    e2e: list[tuple[int, str]],
+) -> None:
+    """A skipped test showed ✅ for a criterion nothing checked [F-06]."""
+    skip = {"path": "e2e/contact.spec.ts", "content": 'test.skip("shows the form", () => {})\n'}
+    script = Script(
+        reply(call("plan_cases", CASES)),
+        reply(call("create_file", skip)),
+        reply(call("finish", QA_DONE)),
+        reply(
+            call("edit_file", {"path": skip["path"], "old_text": "test.skip", "new_text": "test"})
+        ),
+        reply(call("finish", QA_DONE)),
+    )
+    with Workspace.clone(origin) as ws:
+        qa_ticket(script.router(), SPEC, PLAN, ws, agent_run_id=1)
+    results = [m["content"] for m in script.sent[-1]["messages"] if m["role"] == "tool"]
+    assert "remove test.skip" in results[2] and "e2e/contact.spec.ts" in results[2]
+
+
+def test_duplicate_and_skipped_titles_are_rejected(
+    origin: str,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    first = CASES["cases"][0]["title"]
+    runs = ["duplicate", "skipped", "ok"]
+
+    def fake_run(self: RepoTools, record_to: Path | None = None) -> tuple[int, str]:
+        report(tmp_path)
+        data = json.loads((tmp_path / "report.json").read_text())
+        specs = data["suites"][0]["specs"]
+        run = runs.pop(0)
+        if run == "duplicate":
+            specs.append({**specs[0]})
+        elif run == "skipped":
+            specs[0]["tests"][0]["results"][0]["status"] = "skipped"
+        (tmp_path / "report.json").write_text(json.dumps(data))
+        return 0, "ok"
+
+    monkeypatch.setattr(RepoTools, "install", lambda self: "")
+    monkeypatch.setattr(RepoTools, "run_e2e", fake_run)
+    edit = {"path": TEST_FILE["path"], "old_text": "test()", "new_text": "test(1)"}
+    script = Script(
+        reply(call("plan_cases", CASES)),
+        reply(call("create_file", TEST_FILE)),
+        reply(call("finish", QA_DONE)),
+        reply(call("edit_file", edit)),
+        reply(call("finish", QA_DONE)),
+        reply(call("edit_file", {**edit, "old_text": "test(1)", "new_text": "test(2)"})),
+        reply(call("finish", QA_DONE)),
+    )
+    with Workspace.clone(origin) as ws:
+        result, _files, _videos = qa_ticket(
+            script.router(), SPEC, PLAN, ws, agent_run_id=1, record_to=tmp_path
+        )
+    results = [m["content"] for m in script.sent[-1]["messages"] if m["role"] == "tool"]
+    assert "share a title" in results[2] and first in results[2]
+    assert "were skipped" in results[4] and first in results[4]
+    assert [case.passed for case in result.cases] == [True, True]
+
+
+def test_qa_write_tool_with_broken_arguments_is_an_error(
+    origin: str,  # noqa: F811
+    e2e: list[tuple[int, str]],
+) -> None:
+    """Cut-off arguments used to raise out of QA and sink a built branch [F-07]."""
+    broken = {
+        "id": "b",
+        "type": "function",
+        "function": {"name": "create_file", "arguments": '{"pa'},
+    }
+    listed = {"id": "l", "type": "function", "function": {"name": "edit_file", "arguments": "[1]"}}
+    script = Script(
+        reply(broken),
+        reply(listed),
+        reply(call("plan_cases", CASES)),
+        reply(call("create_file", TEST_FILE)),
+        reply(call("finish", QA_DONE)),
+    )
+    with Workspace.clone(origin) as ws:
+        qa_ticket(script.router(), SPEC, PLAN, ws, agent_run_id=1)
+    results = [m["content"] for m in script.sent[-1]["messages"] if m["role"] == "tool"]
+    assert results[0].startswith("ERROR: bad arguments for create_file")
+    assert results[1].startswith("ERROR: you can only change files in e2e/")
+
+
 def qa_report() -> Any:
     from agents.qa import QaReport
 
@@ -355,7 +491,7 @@ def test_make_verify_fixes_then_tests_then_pushes(
 
     gates = [GateResult(passed={"lint": False, "secrets": True}, failures=["lint failed"])]
     monkeypatch.setattr(RepoTools, "install", lambda self: "")
-    monkeypatch.setattr(runner, "run_gate", lambda tools, ws, base: gates.pop(0))
+    monkeypatch.setattr(runner, "run_gate", lambda tools, ws, base, deletions: gates.pop(0))
     monkeypatch.setattr(runner, "project_rules", lambda factory, project_id: [])  # no database
     notes = QualityFindings(ran=True, notes=["e2e/contact.spec.ts:1-6 repeats itself"])
     monkeypatch.setattr(runner, "scan_code", lambda ws, diff: notes)

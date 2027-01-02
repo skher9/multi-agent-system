@@ -49,11 +49,13 @@ export function RunWindow({
   replay = false,
   live = false,
   stopped = false,
+  onDecided,
 }: {
   run: RunView;
   replay?: boolean;
   live?: boolean;
   stopped?: boolean; // live runs: it ended, failed or paused
+  onDecided?: (jobId: string) => void; // live runs: a plan decision was sent
 }) {
   const total = run.events.length;
   const [shown, setShown] = useState(replay ? 0 : total);
@@ -119,7 +121,7 @@ export function RunWindow({
       </Card>
 
       {working && <NowBar events={events} />}
-      {live && stopped && <ResultCard run={run} events={events} />}
+      {live && stopped && <ResultCard run={run} events={events} onDecided={onDecided} />}
       <TestingPanel tests={tests} />
 
       <div className="grid gap-4 md:grid-cols-[15rem_minmax(0,1fr)] xl:grid-cols-[14rem_minmax(0,1fr)_minmax(0,1.2fr)]">

@@ -7,6 +7,7 @@ adf_to_text() flattens that into Markdown-like text an LLM can read.
 
 import re
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx2
@@ -181,10 +182,26 @@ class JiraClient:
 
 
 def adf_to_text(node: dict[str, Any] | None) -> str:
-    """Flatten an ADF document into text, keeping headings and lists recognisable."""
-    if not node:
+    """Flatten an ADF document into text, keeping headings, lists, checkboxes and table
+    rows recognisable. Tickets come from people's Jira: any node may be malformed."""
+    if not isinstance(node, dict):
         return ""
-    return _blocks(node.get("content", []), indent="").strip()
+    return _blocks(_content(node), indent="").strip()
+
+
+def _attrs(node: dict[str, Any]) -> dict[str, Any]:
+    """A node's attrs; Jira sends `"attrs": null` on some nodes."""
+    attrs = node.get("attrs")
+    return attrs if isinstance(attrs, dict) else {}
+
+
+def _content(node: dict[str, Any]) -> list[dict[str, Any]]:
+    content = node.get("content")
+    return [n for n in content if isinstance(n, dict)] if isinstance(content, list) else []
+
+
+def _int(value: Any, default: int) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) else default
 
 
 def _blocks(nodes: list[dict[str, Any]], indent: str) -> str:
@@ -192,55 +209,89 @@ def _blocks(nodes: list[dict[str, Any]], indent: str) -> str:
 
 
 def _block(node: dict[str, Any], indent: str) -> str:
-    kind = node.get("type")
-    children = node.get("content", [])
+    kind, attrs, children = node.get("type"), _attrs(node), _content(node)
     if kind == "heading":
-        level = node.get("attrs", {}).get("level", 1)
-        return f"\n{'#' * level} {_inline(children)}\n"
+        return f"\n{'#' * _int(attrs.get('level'), 1)} {_inline(children)}\n"
     if kind == "paragraph":
         return f"{indent}{_inline(children)}\n"
     if kind in ("bulletList", "orderedList"):
+        start = _int(attrs.get("order"), 1) if kind == "orderedList" else 1
         lines = []
-        for number, item in enumerate(children, start=1):
+        for number, item in enumerate(children, start=start):
             marker = f"{number}." if kind == "orderedList" else "-"
-            body = _blocks(item.get("content", []), indent + "  ").strip()
+            body = _blocks(_content(item), indent + "  ").strip()
             lines.append(f"{indent}{marker} {body}\n")
         return "".join(lines)
+    if kind in ("taskList", "decisionList", "table"):
+        return _blocks(children, indent)
+    if kind in ("taskItem", "decisionItem"):
+        # Acceptance criteria are often Jira action items: one checkbox line each
+        done = attrs.get("state") in ("DONE", "DECIDED")
+        nested = [c for c in children if c.get("type") in ("taskList", "decisionList")]
+        text = _inline([c for c in children if c not in nested])
+        return f"{indent}- [{'x' if done else ' '}] {text}\n" + _blocks(nested, indent + "  ")
+    if kind == "tableRow":
+        cells = [_blocks(_content(cell), "").strip().replace("\n", " ") for cell in children]
+        return f"{indent}| {' | '.join(cells)} |\n"
+    if kind == "expand":
+        title = attrs.get("title")
+        heading = f"{indent}{title}\n" if isinstance(title, str) and title else ""
+        return heading + _blocks(children, indent)
     if kind == "codeBlock":
         return f"```\n{_inline(children)}\n```\n"
     if kind == "rule":
         return "---\n"
     if kind in ("blockCard", "embedCard"):
         return f"{indent}{_inline([node])}\n"
-    # Anything else (tables, panels, quotes...): keep the text inside, drop the styling.
+    if kind in ("mediaSingle", "mediaGroup"):
+        return f"{indent}{_inline(children)}\n"
+    # Anything else (panels, quotes...): keep the text inside, drop the styling.
     return _blocks(children, indent) if children else _inline([node])
 
 
 def _inline(nodes: list[dict[str, Any]]) -> str:
     parts = []
     for node in nodes:
-        kind = node.get("type")
+        kind, attrs = node.get("type"), _attrs(node)
         if kind == "text":
-            text = node.get("text", "")
+            text = str(node.get("text", ""))
+            marks = node.get("marks")
             href = next(
                 (
-                    m.get("attrs", {}).get("href", "")
-                    for m in node.get("marks", [])
-                    if m.get("type") == "link"
+                    str(_attrs(m).get("href", ""))
+                    for m in (marks if isinstance(marks, list) else [])
+                    if isinstance(m, dict) and m.get("type") == "link"
                 ),
                 "",
             )
             # Keep the address when the visible text isn't it (e.g. a Figma link)
             parts.append(f"{text} ({href})" if href and href != text else text)
         elif kind in ("inlineCard", "blockCard", "embedCard"):
-            parts.append(node.get("attrs", {}).get("url", ""))  # Jira smart links
+            parts.append(str(attrs.get("url", "")))  # Jira smart links
         elif kind == "hardBreak":
             parts.append("\n")
         elif kind == "mention":
-            parts.append(node.get("attrs", {}).get("text", "@someone"))
-        elif "content" in node:
-            parts.append(_inline(node["content"]))
+            parts.append(str(attrs.get("text", "@someone")))
+        elif kind == "emoji":
+            parts.append(str(attrs.get("text") or attrs.get("shortName", "")))
+        elif kind == "status":
+            parts.append(f"[{attrs.get('text', '')}]")
+        elif kind == "date":
+            parts.append(_date(attrs.get("timestamp")))
+        elif kind == "media":
+            # A mockup or screenshot: the agents can't see it, but should know it's there
+            parts.append(f"[image: {attrs.get('alt') or 'attachment'}]")
+        else:
+            parts.append(_inline(_content(node)))
     return "".join(parts)
+
+
+def _date(timestamp: Any) -> str:
+    """An ADF date (milliseconds since 1970, as a string) as YYYY-MM-DD."""
+    try:
+        return datetime.fromtimestamp(int(timestamp) / 1000, UTC).date().isoformat()
+    except (TypeError, ValueError, OverflowError, OSError):
+        return ""
 
 
 def text_to_adf(text: str) -> dict[str, Any]:

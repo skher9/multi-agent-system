@@ -3,6 +3,7 @@
 import json
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from decimal import Decimal
 from typing import Any
 
@@ -19,7 +20,7 @@ from agents.qa import QaReport
 from agents.reviewer import Review
 from agents.ticket_reader import TicketSpec
 from llm_router.router import LlmRouter
-from orchestrator.graph import RunContext, build_graph
+from orchestrator.graph import MAX_REVISIONS, PipelineStop, RunContext, build_graph
 from services.jira import JiraClient
 from services.openrouter import OpenRouterClient
 from tests.test_planner import GOOD_PLAN
@@ -380,7 +381,7 @@ def test_approve_plan_pauses_after_posting_the_plan() -> None:
     graph, config = paused_run(fakes)
     saved = graph.get_state(config)
     assert saved.next == ("await_plan_approval",)
-    assert saved.interrupts[0].value == {"waiting_for": "plan_approval"}
+    assert saved.interrupts[0].value == {"waiting_for": "plan_approval", "revision": 0}
     assert saved.values["outcome"] == "waiting_for_plan_approval"
     [comment] = fakes.comments
     text = json.dumps(comment)
@@ -445,3 +446,54 @@ def test_bugs_qa_found_go_to_the_reviewer() -> None:
     summary, _previous = fakes.review_inputs[0]
     assert "Browser tests (QA agent) found app bugs:\n- criterion 1: Submit does nothing" in summary
     assert "**Bugs found:**" in fakes.pr[2]
+
+
+def test_post_problem_reads_the_routing_nodes_problem() -> None:
+    """A problem from an earlier run in the same thread (its fix round) is never the one
+    posted: only the node that just stopped sets it."""
+    graph = build_graph(checkpointer=InMemorySaver())
+    config: RunnableConfig = {"configurable": {"thread_id": "stale-problem"}}
+    first = Fakes(READY, reviews=(CHANGES,), fix_problem="The review asks for a backend")
+    graph.invoke({"ticket_key": "KAN-4"}, config, context=first.context)
+    second = Fakes(READY, verify_problem="Lint fails in page.tsx")
+    final = graph.invoke({"ticket_key": "KAN-4"}, config, context=second.context)
+    assert final["outcome"] == "needs_human"
+    [comment] = [c for c in second.comments if "needs a human" in json.dumps(c)]
+    assert "Lint fails" in json.dumps(comment) and "backend" not in json.dumps(comment)
+
+
+@pytest.mark.parametrize("box", ["make_plan", "make_code", "make_verify", "make_fix"])
+def test_a_pipeline_stop_goes_to_a_human_not_a_crash(box: str) -> None:
+    def stop(*_: Any) -> Any:
+        raise PipelineStop("The ticket links a Figma design, but no Figma access is set up.")
+
+    fakes = Fakes(READY, reviews=(CHANGES,))
+    context = replace(fakes.context, **{box: stop})
+    final = build_graph().invoke({"ticket_key": "KAN-4"}, context=context)
+    assert final["outcome"] == "needs_human"
+    assert "no Figma access" in json.dumps(fakes.comments[-1])
+    assert "The run stopped and needs a human" in json.dumps(fakes.comments[-1])
+
+
+def test_plan_revisions_are_capped() -> None:
+    fakes = Fakes(READY)
+    graph, config = paused_run(fakes)
+    answer = {"decision": "revise", "feedback": "Try again"}
+    for n in range(1, MAX_REVISIONS + 1):
+        graph.invoke(Command(resume=answer), config, context=fakes.context)
+        assert graph.get_state(config).interrupts[0].value["revision"] == n
+    final = graph.invoke(Command(resume=answer), config, context=fakes.context)
+    assert final["outcome"] == "needs_human"
+    assert fakes.plans == MAX_REVISIONS + 1  # the last send-back wasn't planned again
+    assert "sent back 3 times" in json.dumps(fakes.comments[-1])
+
+
+def test_the_plan_comment_links_to_the_run_page() -> None:
+    fakes = Fakes(READY)
+    graph = build_graph(checkpointer=InMemorySaver())
+    config: RunnableConfig = {"configurable": {"thread_id": "linked"}}
+    context = replace(fakes.context, run_page="https://site.example/runs/KAN-4")
+    graph.invoke({"ticket_key": "KAN-4", "approve_plan": True}, config, context=context)
+    assert "reject it on the run's page: https://site.example/runs/KAN-4" in json.dumps(
+        fakes.comments[-1]
+    )

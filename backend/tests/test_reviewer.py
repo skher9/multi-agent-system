@@ -70,14 +70,20 @@ def test_reviewer_sees_the_diff_and_can_only_look(origin: str) -> None:  # noqa:
     with Workspace.clone(origin) as ws:
         base = ws.head_sha()
         ws.create_branch("agent/KAN-4")
-        (ws.path / "contact.tsx").write_text("export const Contact = () => null\n")
+        (ws.path / "src/app/contact").mkdir(parents=True)
+        (ws.path / "src/app/contact/page.tsx").write_text("export const Contact = () => null\n")
         git("add", ".", cwd=ws.path)
         git("commit", "--quiet", "-m", "dev", cwd=ws.path)
         ws.push("agent/KAN-4")
 
     script = Script(
-        reply(call("edit_file", {"path": "contact.tsx", "old_text": "null", "new_text": "1"})),
-        reply(call("read_file", {"path": "contact.tsx"})),
+        reply(
+            call(
+                "edit_file",
+                {"path": "src/app/contact/page.tsx", "old_text": "null", "new_text": "1"},
+            )
+        ),
+        reply(call("read_file", {"path": "src/app/contact/page.tsx"})),
         reply(call("finish", {**SCORED, "criteria_check": CHECKS[:1]})),  # misses criterion 2
         reply(call("finish", SCORED)),
     )
@@ -94,7 +100,9 @@ def test_reviewer_sees_the_diff_and_can_only_look(origin: str) -> None:  # noqa:
             dev_summary="Built the contact page",
             previous=previous,
         )
-        assert (ws.path / "contact.tsx").read_text() == "export const Contact = () => null\n"
+        assert (
+            ws.path / "src/app/contact/page.tsx"
+        ).read_text() == "export const Contact = () => null\n"
 
     assert review.verdict == "changes_requested"
     task = script.sent[0]["messages"][1]["content"]
@@ -132,12 +140,30 @@ def test_developer_fix_mode_gets_the_review_and_needs_no_new_test(
 
 MET = [{**c, "met": True, "test": "page.test.tsx"} for c in CHECKS]
 APPROVE = {"verdict": "approve", "summary": "ok", "issues": [], "criteria_check": MET}
+TRACKED = {"page.tsx", "src/app/contact/page.tsx", "src/app/contact/page.test.tsx"}
+# The change under review: page.tsx gains its heading line, the contact page is new
+DIFF = """\
+--- a/page.tsx
++++ b/page.tsx
+@@ -1,2 +1,3 @@
+ export default function Page() {
++  return <h1>Hi</h1>;
+ }
+--- /dev/null
++++ b/src/app/contact/page.tsx
+@@ -0,0 +1 @@
++export default function Contact() {}
+"""
+
+
+def checked(root: Path, diff: str = DIFF) -> type[Review]:
+    return _checked_review(2, root, diff, TRACKED)
 
 
 def test_an_unmet_criterion_cannot_be_approved(tmp_path: Path) -> None:
     approve = {**APPROVE, "criteria_check": CHECKS, "scores": scores()}
     with pytest.raises(ValidationError, match="must be changes_requested"):
-        _checked_review(2, tmp_path).model_validate(approve)
+        checked(tmp_path).model_validate(approve)
 
 
 @pytest.mark.parametrize(
@@ -155,7 +181,7 @@ def test_the_floor_sends_work_back_and_the_ceiling_stops_taste(
     review: dict[str, object], message: str, tmp_path: Path
 ) -> None:
     with pytest.raises(ValidationError, match=message):
-        _checked_review(2, tmp_path).model_validate(review)
+        checked(tmp_path).model_validate(review)
 
 
 def test_taste_becomes_suggestions_and_quotes_must_be_real(tmp_path: Path) -> None:
@@ -168,7 +194,7 @@ def test_taste_becomes_suggestions_and_quotes_must_be_real(tmp_path: Path) -> No
         "fix": "Use it.",
     }
     real = {**nit, "quote": "return <h1>Hi</h1>;"}
-    form = _checked_review(2, tmp_path)
+    form = checked(tmp_path)
     review = form.model_validate({**APPROVE, "scores": scores(), "suggestions": [real]})
     assert review.verdict == "approve" and review.suggestions[0].line == 2
     text = review_markdown(review, 1)
@@ -178,6 +204,71 @@ def test_taste_becomes_suggestions_and_quotes_must_be_real(tmp_path: Path) -> No
     with pytest.raises(ValidationError, match="this quote isn't in the file"):
         form.model_validate({**APPROVE, "scores": scores(), "suggestions": [invented]})
     form.model_validate({**APPROVE, "scores": scores(), "suggestions": [nit]})  # nothing quoted
+
+
+def issue_at(quote: str, path: str = "page.tsx") -> dict[str, str]:
+    return {"path": path, "problem": "Wrong.", "fix": "Fix it.", "quote": quote}
+
+
+def test_review_issues_must_be_about_the_change(tmp_path: Path) -> None:
+    """Made-up or off-change issues sent working code back for fixes [F-37]."""
+    (tmp_path / "page.tsx").write_text(
+        "export default function Page() {\n  return <h1>Hi</h1>;\n}\n"
+    )
+    (tmp_path / "other.tsx").write_text("export default function Other() {}\n")
+    sent_back = {**CHANGES, "criteria_check": MET, "scores": scores(correctness=4)}
+    ok = checked(tmp_path).model_validate(
+        {**sent_back, "issues": [issue_at("return <h1>Hi</h1>;")]}
+    )
+    assert ok.issues[0].line == 2
+    with pytest.raises(ValidationError, match="not a file this change touches"):
+        checked(tmp_path).model_validate({**sent_back, "issues": [issue_at("", "other.tsx")]})
+    with pytest.raises(ValidationError, match="not a file this change touches"):
+        checked(tmp_path).model_validate({**sent_back, "issues": [issue_at("x", "/etc/hosts")]})
+
+
+def test_review_quote_must_be_near_an_added_line(tmp_path: Path) -> None:
+    lines = ["export default function Page() {", *[f"  const v{n} = {n};" for n in range(20)]]
+    (tmp_path / "page.tsx").write_text("\n".join([*lines, "  return <h1>Hi</h1>;", "}"]) + "\n")
+    hunk = "@@ -21,2 +21,3 @@\n   const v19 = 19;\n+  return <h1>Hi</h1>;\n }\n"
+    diff = "--- a/page.tsx\n+++ b/page.tsx\n" + hunk
+    sent_back = {**CHANGES, "criteria_check": MET, "scores": scores(correctness=4)}
+    near = checked(tmp_path, diff).model_validate(
+        {**sent_back, "issues": [issue_at("const v19 = 19;")]}
+    )
+    assert near.issues[0].line == 21
+    with pytest.raises(ValidationError, match="next to the lines the change adds"):
+        checked(tmp_path, diff).model_validate({**sent_back, "issues": [issue_at("const v3 = 3;")]})
+    # The added line itself
+    assert (
+        checked(tmp_path, diff)
+        .model_validate({**sent_back, "issues": [issue_at("return <h1>Hi</h1>;")]})
+        .issues[0]
+        .line
+        == 22
+    )
+
+
+def test_boilerplate_quote_uses_the_copy_next_to_the_change(tmp_path: Path) -> None:
+    text = "const a = useState(0);\n" + "\n" * 10 + "const a = useState(0);\n"
+    (tmp_path / "page.tsx").write_text(text)
+    diff = "--- a/page.tsx\n+++ b/page.tsx\n@@ -11,0 +12 @@\n+const a = useState(0);\n"
+    sent_back = {**CHANGES, "criteria_check": MET, "scores": scores(correctness=4)}
+    review = checked(tmp_path, diff).model_validate(
+        {**sent_back, "issues": [issue_at("const a = useState(0);")]}
+    )
+    assert review.issues[0].line == 12
+
+
+def test_approve_needs_an_existing_test_name(tmp_path: Path) -> None:
+    review = {**APPROVE, "scores": scores()}
+    assert checked(tmp_path).model_validate(review).verdict == "approve"
+    named = [{**c, "test": "src/app/contact/page.test.tsx: shows the form"} for c in MET]
+    assert checked(tmp_path).model_validate({**review, "criteria_check": named})
+    for test in ("", "made-up.test.tsx: renders", "the unit tests"):
+        bad = [{**c, "test": test} for c in MET]
+        with pytest.raises(ValidationError, match="must name a test file"):
+            checked(tmp_path).model_validate({**review, "criteria_check": bad})
 
 
 def test_reviews_saved_before_the_rubric_still_load() -> None:

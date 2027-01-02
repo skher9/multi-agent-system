@@ -14,6 +14,11 @@ type State =
   | { kind: "unreachable"; message: string };
 
 const BADGE: Record<string, Tone> = { ok: "mint", error: "rose", not_configured: "butter" };
+// The overall result, in words a visitor can act on
+const SUMMARY: Record<string, string> = {
+  ok: "Everything is working: runs start within seconds.",
+  degraded: "Something is down, so new runs may not start or may stop early. Try again later.",
+};
 
 async function fetchHealth(): Promise<State> {
   try {
@@ -53,7 +58,7 @@ export function StatusBoard() {
         </Button>
         {state.kind === "loaded" && (
           <span className="text-sm text-muted">
-            Overall: <strong>{state.report.status}</strong> · checked{" "}
+            <strong>{SUMMARY[state.report.status] ?? state.report.status}</strong> · checked{" "}
             {state.checkedAt.toLocaleTimeString()}
           </span>
         )}

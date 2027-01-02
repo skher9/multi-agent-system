@@ -598,7 +598,7 @@
           "runs"
         ],
         "summary": "Start Run",
-        "description": "Queue a run of an existing ticket. 202 = accepted, not finished. Each run uses one\nof the account's free runs (403 when none are left), and a ticket already running\ngets 409. On the user's own project, the ticket must be in their Jira project, and\ntheir runs share a daily budget (429 past it). On the demo, a ticket can be run only\nby the account that wrote it (POST /runs/new); the owner may run any.",
+        "description": "Queue a run of an existing ticket. 202 = accepted, not finished. Each run uses one\nof the account's free runs (403 when none are left), and a ticket already running\nor waiting for a plan decision gets 409. On the user's own project, the ticket must\nbe in their Jira project, and their runs share a daily budget (429 past it). On the\ndemo, a ticket can be run only by the account that wrote it (POST /runs/new); the\nowner may run any.",
         "operationId": "start_run_runs_post",
         "parameters": [
           {
@@ -858,7 +858,7 @@
           "runs"
         ],
         "summary": "Decide Plan",
-        "description": "Answer a run paused for plan approval: approve, revise (with feedback) or reject.\nThe job's result is \"not_waiting\" if no plan was waiting.",
+        "description": "Answer a run paused for plan approval: approve, revise (with feedback) or reject.\n404 unless the ticket's run is waiting for one. Uses no free run (the run did).\nThe job's result is \"not_waiting\" if the plan was answered or replaced meanwhile.",
         "operationId": "decide_plan_runs__ticket__plan_decision_post",
         "parameters": [
           {
@@ -1325,6 +1325,18 @@
             "maxLength": 4000,
             "title": "Feedback",
             "default": ""
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
           }
         },
         "additionalProperties": false,

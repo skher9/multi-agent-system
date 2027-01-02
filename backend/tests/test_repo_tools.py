@@ -289,3 +289,112 @@ def test_tool_output_has_tokens_redacted(tools: RepoTools, repo: Path) -> None:
     assert key not in out and "[redacted API key (sk-...)]" in out
     assert "hunter2" not in out and "postgresql://app:[redacted]@db.example/app" in out
     assert key not in call(tools, "search", text="const")
+
+
+def test_read_past_line_400_is_allowed(tools: RepoTools, repo: Path) -> None:
+    """A default read shows lines 1-400: the rest must stay readable [F-08]."""
+    (repo / "big.ts").write_text("".join(f"line {n}\n" for n in range(1, 901)))
+    assert "(lines 1-400 of 900)" in call(tools, "read_file", path="big.ts")
+    rest = call(tools, "read_file", path="big.ts", start_line=401)
+    assert "line 401" in rest and "(lines 401-800 of 900)" in rest
+
+
+def test_read_guard_only_refuses_ranges_already_shown(tools: RepoTools, repo: Path) -> None:
+    (repo / "big.ts").write_text("".join(f"line {n}\n" for n in range(1, 901)))
+    call(tools, "read_file", path="big.ts")
+    assert "unchanged since" in call(tools, "read_file", path="big.ts", start_line=10, end_line=20)
+    assert "line 850" in call(tools, "read_file", path="big.ts", start_line=801)
+    # Not contiguous from line 1: lines 401-800 are still readable
+    assert "line 401" in call(tools, "read_file", path="big.ts", start_line=401)
+    assert "unchanged since" in call(tools, "read_file", path="big.ts", start_line=401)
+    (repo / "big.ts").write_text("changed\n")
+    assert "changed" in call(tools, "read_file", path="big.ts")
+
+
+def test_mark_given_only_marks_included_files(tools: RepoTools, repo: Path) -> None:
+    """A file too big for the handoff isn't "given in full": reading it works [F-09]."""
+    from agents.project_context import MAX_HANDOFF_CHARS, file_blocks, given_in_full
+
+    (repo / "huge.ts").write_text("x" * (MAX_HANDOFF_CHARS + 1))
+    paths = ["src/app/page.tsx", "huge.ts"]
+    assert "(too long to include" in file_blocks(repo, paths)
+    assert given_in_full(repo, paths) == ["src/app/page.tsx"]
+    tools.mark_given(given_in_full(repo, paths))
+    assert "given to you in full" in call(tools, "read_file", path="src/app/page.tsx")
+    assert "xxxx" in call(tools, "read_file", path="huge.ts")
+
+
+def test_forget_reads_allows_a_re_read(tools: RepoTools) -> None:
+    call(tools, "read_file", path="src/app/page.tsx")
+    assert "unchanged since" in call(tools, "read_file", path="src/app/page.tsx")
+    tools.forget_reads(["./src/app/page.tsx"])
+    assert "Home" in call(tools, "read_file", path="src/app/page.tsx")
+
+
+@pytest.mark.parametrize(
+    ("name", "args"),
+    [
+        ("read_file", {"path": "src/\x00x.ts"}),
+        ("edit_file", {"path": "bin.dat", "old_text": "a", "new_text": "b"}),
+        ("create_file", {"path": "README.md/inner.ts", "content": "x"}),
+        ("list_files", {"path": "src/\x00"}),
+    ],
+)
+def test_odd_calls_are_errors_never_crashes(
+    tools: RepoTools, repo: Path, name: str, args: dict[str, str]
+) -> None:
+    """One odd tool call must not fail the whole develop or fix step [F-34]."""
+    (repo / "bin.dat").write_bytes(b"\xff\xfe\x00a")
+    assert call(tools, name, **args).startswith("ERROR")
+
+
+def test_run_tests_with_a_truncated_report_is_an_error_not_a_crash(
+    tools: RepoTools, repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fake_sandbox(command: str, timeout_seconds: int = 0, label: str = "") -> tuple[int, str]:
+        (repo / ".mas-vitest.json").write_text('{"numPassedTests": 1, "testRes')
+        return 1, "raw output"
+
+    from agents import repo_tools
+
+    monkeypatch.setattr(repo_tools, "TEST_REPORT", ".mas-vitest.json")
+    monkeypatch.setattr(tools, "_sandbox", fake_sandbox)
+    assert "incomplete" in call(tools, "run_tests") and "raw output" in call(tools, "run_tests")
+
+
+@pytest.mark.parametrize(
+    "report",
+    [
+        {},
+        [],
+        {"testResults": [{"assertionResults": [{"status": "failed"}]}]},
+        {"testResults": [{"status": "failed", "assertionResults": []}]},
+        {"testResults": ["x", {"assertionResults": "nope"}]},
+    ],
+)
+def test_summarise_test_report_never_raises(report: object) -> None:
+    assert isinstance(summarise_test_report(report), str)
+
+
+def test_install_runs_again_after_sandbox_timeout(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """E2B throws the box (and node_modules) away on a timeout [F-42]."""
+    from services import sandbox_e2b
+    from services.sandbox import SandboxResult
+
+    workspace = Workspace(repo, token=None)
+    commands: list[str] = []
+
+    def run(self: Workspace, command: list[str], limits: object = None) -> SandboxResult:
+        commands.append(command[-1])
+        return SandboxResult(0, "", "", timed_out="e2e" in command[-1])
+
+    monkeypatch.setattr(Workspace, "run", run)
+    monkeypatch.setattr(sandbox_e2b, "enabled", lambda: True)
+    (repo / "package.json").write_text("{}")
+    tools = RepoTools(workspace)
+    assert tools.install() == ""
+    assert tools.run_e2e()[0] == -1
+    assert tools.install() == ""
+    assert commands.count("pnpm install --frozen-lockfile --prefer-offline") == 2

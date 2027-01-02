@@ -7,9 +7,8 @@ A run works on the demo project (project_id left out) or on the user's own proje
 Check on it with GET /jobs/{job_id}; its result is where the run ended (e.g. "blocked").
 """
 
-from collections.abc import Iterator
-from contextlib import contextmanager
-from datetime import datetime, timedelta
+import uuid
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Annotated, Any
 
@@ -23,7 +22,7 @@ from api.config import Settings, get_settings
 from api.db import SessionFactory, session_factory
 from api.routes.jobs import JobStarted
 from db.models import AgentRun, EventKind, Feature, LlmCall, Project, RunEvent, Task
-from orchestrator.credits import give_back_run, take_run
+from orchestrator.credits import NoRunsLeftError, queue_job, refund_job, runs_left
 from orchestrator.decisions import PlanDecision
 from orchestrator.projects import (
     demo_project_id,
@@ -35,9 +34,10 @@ from orchestrator.projects import (
     started_demo_run,
     visible_project_ids,
 )
-from orchestrator.records import is_running
+from orchestrator.records import STALE_AFTER, ensure_feature, ensure_project, is_running
 from services.figma import find_link
 from services.jira import TICKET_KEY, JiraClient, text_to_adf
+from services.workspace import github_remote
 from workers.celery_app import celery_app
 
 # Logged-in website users only (api/auth.py)
@@ -74,15 +74,16 @@ class RunRequest(BaseModel):
 def start_run(body: RunRequest, user: CurrentUser) -> JobStarted:
     """Queue a run of an existing ticket. 202 = accepted, not finished. Each run uses one
     of the account's free runs (403 when none are left), and a ticket already running
-    gets 409. On the user's own project, the ticket must be in their Jira project, and
-    their runs share a daily budget (429 past it). On the demo, a ticket can be run only
-    by the account that wrote it (POST /runs/new); the owner may run any."""
+    or waiting for a plan decision gets 409. On the user's own project, the ticket must
+    be in their Jira project, and their runs share a daily budget (429 past it). On the
+    demo, a ticket can be run only by the account that wrote it (POST /runs/new); the
+    owner may run any."""
     if body.project_id is not None:
         _check_own_run(user, body.project_id, body.ticket)
     factory = session_factory()  # opened after the request is validated: a bad one gets 422
     user_id = ensure_user(factory, user.id, user.email)
     with factory() as session:
-        project_id = body.project_id or demo_project_id(session, get_settings())
+        project_id = body.project_id or demo_project(factory, session, get_settings())
         if body.project_id is None and not is_owner(user):
             if not started_demo_run(session, user_id, body.ticket):
                 raise HTTPException(
@@ -90,15 +91,25 @@ def start_run(body: RunRequest, user: CurrentUser) -> JobStarted:
                     "demo tickets belong to the account that wrote them: describe your "
                     "change to start your own",
                 )
-        if project_id is not None and is_running(session, project_id, body.ticket):
+        if is_running(session, project_id, body.ticket):
             raise HTTPException(
                 status.HTTP_409_CONFLICT, f"{body.ticket} is already running: watch it live"
             )
-    with free_run(factory, user_id, user):
-        job = celery_app.send_task(
-            "run_ticket", args=[body.ticket, body.approve_plan, body.figma_url, body.project_id]
-        )
-    return JobStarted(job_id=job.id)
+        waiting = _status_of(session, project_id, body.ticket)
+        if waiting == "waiting_for_plan_approval":
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                f"{body.ticket} has a plan waiting for your answer: approve, revise or reject it",
+            )
+        # Its job is back on the queue: no second run or charge (unless that job was lost:
+        # an interrupted ticket quiet for STALE_AFTER runs again, like a dead "running")
+        if waiting == "interrupted" and _recent(session, project_id, body.ticket):
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, f"{body.ticket} is resuming by itself: watch it live"
+            )
+    args = [body.ticket, body.approve_plan, body.figma_url, body.project_id]
+    job_id = queue(factory, user_id, user, project_id, body.ticket, "run_ticket", args)
+    return JobStarted(job_id=job_id)
 
 
 class NewTicketRequest(BaseModel):
@@ -126,41 +137,96 @@ def new_ticket_run(body: NewTicketRequest, user: CurrentUser) -> TicketStarted:
     settings = get_settings()
     factory = session_factory()
     user_id = ensure_user(factory, user.id, user.email)
-    with free_run(factory, user_id, user):
-        jira = demo_jira(settings)
-        try:
-            ticket = jira.create_ticket(
-                demo_project_key(settings),
-                body.title,
-                text_to_adf(f"{body.details}\n\nWritten by a visitor on Agent Dev Team."),
-                [VISITOR_LABEL],
-            )
-        finally:
-            jira.close()
-        record_demo_run(factory, user_id, ticket)  # theirs, before anything can show it
-        job = celery_app.send_task(
-            "run_ticket", args=[ticket, body.approve_plan, body.figma_url, None]
-        )
-    return TicketStarted(job_id=job.id, ticket=ticket)
-
-
-@contextmanager
-def free_run(factory: sessionmaker[Session], user_id: int, user: User) -> Iterator[None]:
-    """Use one of the account's free runs for the work inside, and give it back if that
-    work fails (nothing ran). The owner has no limit."""
-    limited = not is_owner(user)
-    free_runs = get_settings().free_runs
-    if limited and not take_run(factory, user_id, free_runs):
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN,
-            f"You've used your {free_runs} free runs. Watch the replay, or ask for more",
-        )
+    # Checked before the ticket is written, so a "no runs left" leaves no ticket behind
+    if not is_owner(user) and runs_left(factory, user_id, settings.free_runs) <= 0:
+        raise _no_runs_left(settings.free_runs)
+    with factory() as session:
+        project_id = demo_project(factory, session, settings)
+    jira = demo_jira(settings)
     try:
-        yield
+        ticket = jira.create_ticket(
+            demo_project_key(settings),
+            body.title,
+            text_to_adf(f"{body.details}\n\nWritten by a visitor on Agent Dev Team."),
+            [VISITOR_LABEL],
+        )
+    finally:
+        jira.close()
+    record_demo_run(factory, user_id, ticket)  # theirs, before anything can show it
+    args = [ticket, body.approve_plan, body.figma_url, None]
+    job_id = queue(factory, user_id, user, project_id, ticket, "run_ticket", args)
+    return TicketStarted(job_id=job_id, ticket=ticket)
+
+
+def queue(
+    factory: sessionmaker[Session],
+    user_id: int,
+    user: User,
+    project_id: int,
+    ticket: str,
+    task: str,
+    args: list[Any],
+    *,
+    charge: bool = True,
+) -> str:
+    """Queue a job for the ticket and return its id. With charge, it uses one of the
+    account's free runs (403 when none are left; the owner has no limit), given back by
+    the worker if nothing gets built, or here if the job can't be queued.
+
+    The job id is made here and recorded on the ticket first: a job the ticket no longer
+    names (a double click queued another) is dropped by the worker (workers/tasks.py)."""
+    free_runs = get_settings().free_runs
+    job_id = str(uuid.uuid4())
+    feature_id = ensure_feature(factory, project_id, ticket)
+    limit = free_runs if charge and not is_owner(user) else None
+    try:
+        queue_job(factory, feature_id, job_id, user_id=user_id, free_runs=limit)
+    except NoRunsLeftError:
+        raise _no_runs_left(free_runs) from None
+    try:
+        celery_app.send_task(task, args=args, task_id=job_id)
     except Exception:
-        if limited:
-            give_back_run(factory, user_id)
+        refund_job(factory, job_id)
         raise
+    return job_id
+
+
+def _no_runs_left(free_runs: int) -> HTTPException:
+    return HTTPException(
+        status.HTTP_403_FORBIDDEN,
+        f"You've used your {free_runs} free runs. Watch the replay, or ask for more",
+    )
+
+
+def demo_project(factory: sessionmaker[Session], session: Session, settings: Settings) -> int:
+    """The demo project's id, made now if no run has made it yet (503 when the demo
+    isn't set up)."""
+    found = demo_project_id(session, settings)
+    if found is not None:
+        return found
+    if not (settings.agent_repo and settings.agent_owner_email):
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "the demo isn't set up")
+    return ensure_project(
+        factory,
+        owner_email=settings.agent_owner_email,
+        name=settings.agent_repo.split("/")[1],
+        repo_url=github_remote(settings.agent_repo),
+    )
+
+
+def _recent(session: Session, project_id: int, ticket: str) -> bool:
+    changed = session.scalar(
+        select(Feature.updated_at).where(
+            Feature.project_id == project_id, Feature.jira_key == ticket
+        )
+    )
+    return changed is not None and changed >= datetime.now(UTC) - STALE_AFTER
+
+
+def _status_of(session: Session, project_id: int, ticket: str) -> str | None:
+    return session.scalar(
+        select(Feature.status).where(Feature.project_id == project_id, Feature.jira_key == ticket)
+    )
 
 
 def demo_jira(settings: Settings) -> JiraClient:
@@ -226,7 +292,9 @@ class RunSummary(BaseModel):
     project_id: int
     demo: bool  # on the demo project, not the user's own
     title: str
-    status: str  # running, in_review, ready_to_merge, needs_human, blocked, failed...
+    # running, in_review, ready_to_merge, needs_human, blocked, failed, timed_out,
+    # budget_used, interrupted, stalled (see shown_status)...
+    status: str
     pr_url: str | None
     node: str | None  # the pipeline box the run last entered (graph.py), for its stage
     started_at: datetime
@@ -277,7 +345,7 @@ def recent_runs(user: CurrentUser, factory: SessionFactory) -> list[RunSummary]:
                 project_id=f.project_id,
                 demo=f.project_id == demo,
                 title=f.title.removeprefix(f"{f.jira_key}: "),
-                status=f.status,
+                status=shown_status(f),
                 pr_url=prs.get(f.id),
                 node=nodes.get(f.id),
                 started_at=f.created_at,
@@ -316,6 +384,14 @@ class RunTimeline(BaseModel):
     status: str  # the feature's status, e.g. running, in_review, ready_to_merge
     pr_url: str | None
     events: list[EventOut]  # newer than `after`, oldest first
+
+
+def shown_status(feature: Feature) -> str:
+    """The feature's status, except a "running" that stopped heartbeating long ago shows
+    as "stalled": its worker died, and the next run takes it over."""
+    if feature.status == "running" and feature.updated_at < datetime.now(UTC) - STALE_AFTER:
+        return "stalled"
+    return feature.status
 
 
 def project_links(jira_project: str | None = None) -> ProjectLinks:
@@ -379,6 +455,8 @@ def run_events(
             if demo
             else own_links(session.get_one(Project, project))
         )
+        if demo and not is_owner(user):  # the demo's Jira is the owner's: not for visitors
+            found = found.model_copy(update={"jira_site": None, "board_url": None})
         developed = session.scalar(
             select(func.count())
             .select_from(RunEvent)
@@ -398,7 +476,7 @@ def run_events(
             if found.repo_url and developed
             else None,
             project=found,
-            status=feature.status,
+            status=shown_status(feature),
             pr_url=pr_url,
             events=[
                 EventOut(
@@ -421,15 +499,19 @@ def decide_plan(
     project_id: ProjectId = None,
 ) -> JobStarted:
     """Answer a run paused for plan approval: approve, revise (with feedback) or reject.
-    The job's result is "not_waiting" if no plan was waiting."""
+    404 unless the ticket's run is waiting for one. Uses no free run (the run did).
+    The job's result is "not_waiting" if the plan was answered or replaced meanwhile."""
     factory = session_factory()
     user_id = ensure_user(factory, user.id, user.email)
     with factory() as session:
-        _, demo = _visible(session, user_id, project_id)
+        project, demo = _visible(session, user_id, project_id)
         if demo and not is_owner(user) and not started_demo_run(session, user_id, ticket):
             raise HTTPException(status.HTTP_404_NOT_FOUND, f"no run for {ticket} yet")
-    job = celery_app.send_task("decide_plan", args=[ticket, body.model_dump(), project_id])
-    return JobStarted(job_id=job.id)
+        if _status_of(session, project, ticket) != "waiting_for_plan_approval":
+            raise HTTPException(status.HTTP_404_NOT_FOUND, f"no plan for {ticket} is waiting")
+    args = [ticket, body.model_dump(exclude_none=True), project_id]
+    job_id = queue(factory, user_id, user, project, ticket, "decide_plan", args, charge=False)
+    return JobStarted(job_id=job_id)
 
 
 def _visible(session: Session, user_id: int, project_id: int | None) -> tuple[int, bool]:

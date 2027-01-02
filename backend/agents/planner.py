@@ -15,6 +15,7 @@ from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from agents import repo_paths
 from agents.code_graph import CodeGraphFiles
 from agents.code_map import ticket_code_map
 from agents.design import Design, design_block
@@ -182,10 +183,13 @@ def plan_ticket(
         + repo_rules_block(rules or []),
         tools=[*tools, *graph_tool_definitions()],
         handle=handle,
-        answer=_checked_plan(len(spec.acceptance_criteria), workspace.path),
+        answer=_checked_plan(
+            len(spec.acceptance_criteria), workspace.path, set(workspace.tracked_files())
+        ),
         max_tool_calls=MAX_TOOL_CALLS,
         max_tokens=MAX_OUTPUT_TOKENS,
         on_event=on_event,
+        forget_reads=repo.forget_reads,
         senior=True,  # may ask the escalation model for advice when stuck
         strong_reason=strong_reason,
     )
@@ -202,8 +206,9 @@ def conflicts_comment(plan: Plan) -> dict[str, Any]:
     )
 
 
-def plan_comment(plan: Plan) -> dict[str, Any]:
-    """The Jira comment (ADF) that shows a plan waiting for a human's approval."""
+def plan_comment(plan: Plan, run_page: str = "") -> dict[str, Any]:
+    """The Jira comment (ADF) that shows a plan waiting for a human's approval, and where
+    to answer it: the run's page on the website (run_page), when there is one."""
     content = [
         _paragraph("🤖 Here's the plan. Nothing is built until it's approved."),
         _paragraph(plan.notes),
@@ -219,7 +224,11 @@ def plan_comment(plan: Plan) -> dict[str, Any]:
             _paragraph("New packages:"),
             _ordered([f"{d.package}: {d.why}" for d in plan.dependencies]),
         ]
-    content.append(_paragraph("Approve it, ask for changes, or reject it from the dashboard."))
+    content.append(
+        _paragraph(f"Approve it, ask for changes, or reject it on the run's page: {run_page}")
+        if run_page
+        else _paragraph("Approve it, ask for changes, or reject it on the run's page.")
+    )
     return _doc(*content)
 
 
@@ -255,8 +264,10 @@ def _ordered(items: list[str]) -> dict[str, Any]:
     }
 
 
-def _checked_plan(criteria_count: int, root: Path) -> type[Plan]:
-    """Plan plus the checks that need this ticket and repo; failures go back to the model."""
+def _checked_plan(criteria_count: int, root: Path, tracked: set[str]) -> type[Plan]:
+    """Plan plus the checks that need this ticket and repo; failures go back to the model.
+    tracked: the files git tracks (evidence must be one of them, not a folder or a path
+    outside the repo)."""
 
     class CheckedPlan(Plan):
         __doc__ = Plan.__doc__
@@ -270,9 +281,10 @@ def _checked_plan(criteria_count: int, root: Path) -> type[Plan]:
             # conflict, never something to build silently (base-1: a planner planned a
             # whole login system for "use the existing login", and ₹50 went on it)
             for reliance in self.relies_on:
-                if reliance.evidence and not (root / reliance.evidence).exists():
+                if reliance.evidence and not _is_tracked_file(root, reliance.evidence, tracked):
                     raise ValueError(
                         f"evidence for {reliance.thing!r}: {reliance.evidence} doesn't exist"
+                        " as a file in the repo (give the file that implements it, not a folder)"
                     )
                 if not reliance.evidence and not self.conflicts:
                     raise ValueError(
@@ -312,9 +324,20 @@ def _checked_plan(criteria_count: int, root: Path) -> type[Plan]:
                     raise ValueError(
                         f"subtask {subtask.title!r} lists files not in changes: {stray}"
                     )
+            # Each subtask is built on its own: a change in none of them is never built
+            if unassigned := sorted(planned - {f for s in self.subtasks for f in s.files}):
+                raise ValueError(f"these changes are in no subtask: {unassigned}")
             return self
 
     return CheckedPlan
+
+
+def _is_tracked_file(root: Path, rel: str, tracked: set[str]) -> bool:
+    """A repo-relative path to a regular file that git tracks: "." or "src" (folders),
+    "/etc/hosts" and "../x" (outside) and untracked files don't count as evidence."""
+    if PurePosixPath(rel).is_absolute() or not repo_paths.is_file(root, rel):
+        return False
+    return repo_paths.confine(root, rel).relative_to(root.resolve()).as_posix() in tracked
 
 
 def _task(spec: TicketSpec, workspace: Workspace, graph: CodeGraphFiles, feedback: str = "") -> str:

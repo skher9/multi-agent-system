@@ -14,14 +14,23 @@ Three parts deploy differently. The website deploys itself; the backend is one c
 ```bash
 git switch main && git pull
 scripts/deploy-backend.sh            # add --sandbox when the sandbox image must change
+scripts/deploy-backend.sh --no-worker  # API-only change: runs going on keep going
 ```
 
 The script refuses to run from anything but an up-to-date, clean `main`, then:
 
-1. rebuilds the sandbox image (only with `--sandbox`);
-2. migrates the production database;
-3. uploads `backend/` to Railway and deploys the API and the worker;
-4. waits for both, then checks `/health`.
+1. refuses while a run is going on, unless `--no-worker` (or `--force`): redeploying the
+   worker stops its runs;
+2. rebuilds the sandbox image (only with `--sandbox`);
+3. migrates the production database;
+4. uploads `backend/` to Railway and deploys the API and the worker;
+5. waits for them, then checks `/health`.
+
+**Runs during a worker redeploy:** the old worker gets a shutdown signal, marks its runs
+"interrupted" and puts their jobs back on the queue; the new worker resumes each from its
+last finished step. For that the old worker needs a few seconds before it is killed: set
+the Railway variable `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=30` on the `worker` service
+(the worker's own grace period is 20 s, `worker_soft_shutdown_timeout`).
 
 **Railway setup:** project `agent-dev-team`, region Southeast Asia (next to the Neon
 database in Singapore), services `api` (public domain), `worker` (start command

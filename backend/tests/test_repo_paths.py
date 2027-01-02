@@ -14,12 +14,11 @@ from agents.design import read_design
 from agents.grader import _checked_grade
 from agents.project_context import file_blocks, project_context
 from agents.repo_tools import RepoTools
-from agents.reviewer import _checked_review
 from services.figma import FigmaError, find_link
 from services.workspace import Workspace
 from tests.test_figma import URL, fake_figma
 from tests.test_grader import GOOD, point
-from tests.test_reviewer import APPROVE, scores
+from tests.test_reviewer import APPROVE, checked, scores
 from tests.test_workspace import git
 
 CANARY = "CANARY-7f3a"
@@ -127,9 +126,7 @@ def test_reviewer_quotes_must_come_from_inside_the_repo(
     (repo / "linked.txt").symlink_to(outside / "secret.txt")
     issue = {"path": path, "quote": CANARY, "problem": "Leak.", "fix": "None."}
     with pytest.raises(ValidationError, match="can't be read"):
-        _checked_review(2, repo).model_validate(
-            {**APPROVE, "scores": scores(), "suggestions": [issue]}
-        )
+        checked(repo).model_validate({**APPROVE, "scores": scores(), "suggestions": [issue]})
 
 
 def test_grader_quotes_must_come_from_inside_the_repo(repo: Path, outside: Path) -> None:

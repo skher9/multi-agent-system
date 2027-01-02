@@ -84,6 +84,12 @@ def open_pipeline(
         sandbox_e2b.configure(None)
 
     factory = make_session_factory(db_url)
+    # Where humans answer a paused plan; own projects' runs name their project
+    run_page = ""
+    if settings.website_url:
+        run_page = f"{settings.website_url.rstrip('/')}/runs/{{ticket}}"
+        if project_id is not None:
+            run_page += f"?project={project_id}"
     if project_id is None:
         own = Credentials(
             jira_site=settings.jira_base_url,
@@ -148,6 +154,7 @@ def open_pipeline(
                     if settings.public_api_url
                     else ""
                 ),
+                run_page=run_page,
             )
     finally:
         jira.close()

@@ -65,10 +65,12 @@ class EventKind(StrEnum):
     AGENT_FINISHED = "agent_finished"  # data: role, tool_calls
     STEP = "step"  # data: role, text: plain-words progress between tool calls ("Cloning the repo")
     AGENT_THOUGHT = "agent_thought"  # data: role, text (the model's reasoning, shortened)
-    RUN_PAUSED = "run_paused"  # data: waiting_for ("plan_approval")
-    PLAN_DECIDED = "plan_decided"  # data: decision, feedback
-    RUN_ENDED = "run_ended"  # data: outcome
-    RUN_FAILED = "run_failed"  # data: error (the exception's type)
+    RUN_PAUSED = "run_paused"  # data: waiting_for ("plan_approval"), revision
+    PLAN_DECIDED = "plan_decided"  # data: decision, feedback, revision (if given)
+    RUN_ENDED = "run_ended"  # data: outcome, message (a plain sentence, budget_used only)
+    # data: error (the exception's type, or timed_out / interrupted / redelivered), and for
+    # those a plain-words message
+    RUN_FAILED = "run_failed"
 
 
 class RunEvent(IdMixin, TimestampMixin, Base):

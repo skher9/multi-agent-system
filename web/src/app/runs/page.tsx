@@ -23,7 +23,14 @@ export default function RunsPage() {
             <Greeting />
           </Suspense>
         </header>
-        <Overview start={<StartRun />} />
+        {/* StartRun reads the address (?title= from "Edit and try again") */}
+        <Overview
+          start={
+            <Suspense fallback={<div className="h-96 animate-pulse rounded-3xl bg-raised" />}>
+              <StartRun />
+            </Suspense>
+          }
+        />
         <Connected />
       </main>
       <SiteFooter />

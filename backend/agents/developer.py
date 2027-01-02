@@ -25,7 +25,7 @@ from agents.design import Design, design_block
 from agents.learner import repo_rules_block
 from agents.loop import EventSink, ignore_events, run_agent
 from agents.planner import MAX_DECISIONS, Decision, Plan, Subtask
-from agents.project_context import file_blocks, project_context
+from agents.project_context import file_blocks, given_in_full, project_context
 from agents.repo_tools import TEST_FILE, RepoTools, tool_definitions
 from agents.reviewer import Review
 from agents.ticket_reader import TicketSpec
@@ -132,7 +132,7 @@ def develop_ticket(
         require_test = False
     # Has <project_context>; browser tests are QA's job
     tools = RepoTools(workspace, browser_tests=False, context_given=True)
-    tools.mark_given(given_paths(workspace.path, plan))
+    tools.mark_given(given_in_full(workspace.path, given_paths(workspace.path, plan)))
     if error := tools.install():
         raise DeveloperError(error)
     done = run_agent(
@@ -147,6 +147,7 @@ def develop_ticket(
         max_tool_calls=MAX_TOOL_CALLS,
         max_tokens=MAX_OUTPUT_TOKENS,
         on_event=on_event,
+        forget_reads=tools.forget_reads,
         senior=True,  # may ask the escalation model for advice when stuck
     )
     if summary := tools.time_summary():
@@ -174,7 +175,8 @@ def _checked_done(
                 return self  # stopping for a human: nothing to check
             if not tools.changed_files:
                 raise ValueError("you haven't changed any files yet")
-            if require_test and not any(TEST_FILE.search(p) for p in tools.changed_files):
+            kept = tools.changed_files - tools.deleted_files  # deleting a test isn't one
+            if require_test and not any(TEST_FILE.search(p) for p in kept):
                 raise ValueError("write or update at least one test file for this work")
             failures = check()
             if failures:

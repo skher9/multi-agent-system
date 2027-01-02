@@ -110,7 +110,7 @@ def test_the_gate_fails_on_smells_and_big_copies_and_passes_notes_on(
     with Workspace.clone(origin) as ws:
         base = ws.head_sha()
         (ws.path / "a.ts").write_text("let x = 1;\n")  # not committed: still scanned
-        result = run_gate(RepoTools(ws), ws, base)
+        result = run_gate(RepoTools(ws), ws, base, set())
     assert result.passed["code smells"] is False
     assert result.passed["duplication"] is True
     assert result.failures == [

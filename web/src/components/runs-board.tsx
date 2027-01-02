@@ -92,23 +92,48 @@ function Stats({ runs }: { runs: Run[] }) {
 function NeedsYou({ runs }: { runs: Run[] }) {
   const run = runs.find((r) => statusOf(r).group === "needs");
   if (!run) return null;
-  const plan = run.status === "waiting_for_plan_approval";
+  const [title, text, action] = needOf(run);
   return (
     <Card as="aside" tone="peach" aria-labelledby="needs-you" className="animate-wobble">
       <Chip tone="peach">Needs you</Chip>
       <h2 id="needs-you" className="mt-3 font-display text-2xl">
-        {run.ticket} {plan ? "has a plan waiting" : "has questions for you"}
+        {run.ticket} {title}
       </h2>
-      <p className="mt-2 max-w-prose text-muted">
-        {plan
-          ? "The planner finished. Nothing gets written until you approve, revise or reject it on the Jira ticket."
-          : "The agents stopped to ask rather than guess. Answer on the Jira ticket and start it again."}
-      </p>
+      <p className="mt-2 max-w-prose text-muted">{text}</p>
       <ButtonLink href={runHref(run)} className="mt-5">
-        {plan ? "Review the plan" : "See the questions"}
+        {action}
       </ButtonLink>
     </Card>
   );
+}
+
+/** What a run waiting on a person asks of them, and where they act on it. */
+export function needOf(run: Run): [title: string, text: string, action: string] {
+  if (run.status === "waiting_for_plan_approval")
+    return [
+      "has a plan waiting",
+      "The planner finished. Nothing gets written until you approve, revise or reject it on the run's page.",
+      "Review the plan",
+    ];
+  if (run.status === "needs_human")
+    return run.pr_url
+      ? [
+          "has a PR that needs your review",
+          "The reviewer left comments the agents couldn't settle. Review the pull request.",
+          "See the run",
+        ]
+      : [
+          "needs a person",
+          "The agents stopped before a pull request. The run's page says why.",
+          "See what happened",
+        ];
+  return [
+    "has questions for you",
+    run.demo
+      ? "The agents stopped to ask rather than guess. See the questions, then start it again with the answers."
+      : "The agents stopped to ask rather than guess. Answer on the Jira ticket and start it again.",
+    "See the questions",
+  ];
 }
 
 function AllRuns({ runs }: { runs: Run[] }) {

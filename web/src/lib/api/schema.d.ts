@@ -222,9 +222,10 @@ export interface paths {
          * Start Run
          * @description Queue a run of an existing ticket. 202 = accepted, not finished. Each run uses one
          *     of the account's free runs (403 when none are left), and a ticket already running
-         *     gets 409. On the user's own project, the ticket must be in their Jira project, and
-         *     their runs share a daily budget (429 past it). On the demo, a ticket can be run only
-         *     by the account that wrote it (POST /runs/new); the owner may run any.
+         *     or waiting for a plan decision gets 409. On the user's own project, the ticket must
+         *     be in their Jira project, and their runs share a daily budget (429 past it). On the
+         *     demo, a ticket can be run only by the account that wrote it (POST /runs/new); the
+         *     owner may run any.
          */
         post: operations["start_run_runs_post"];
         delete?: never;
@@ -287,7 +288,8 @@ export interface paths {
         /**
          * Decide Plan
          * @description Answer a run paused for plan approval: approve, revise (with feedback) or reject.
-         *     The job's result is "not_waiting" if no plan was waiting.
+         *     404 unless the ticket's run is waiting for one. Uses no free run (the run did).
+         *     The job's result is "not_waiting" if the plan was answered or replaced meanwhile.
          */
         post: operations["decide_plan_runs__ticket__plan_decision_post"];
         delete?: never;
@@ -471,6 +473,8 @@ export interface components {
              * @default
              */
             feedback: string;
+            /** Revision */
+            revision?: number | null;
         };
         /**
          * ProjectLinks

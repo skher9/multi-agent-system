@@ -41,6 +41,18 @@ describe("testsFrom", () => {
     expect(tests.map((t) => t.video)).toEqual([`${API}/recordings/abc/1.webm`, "", "", ""]);
   });
 
+  it("puts the replay's recording paths on the API's address", () => {
+    const [test] = testsFrom([
+      event(1, "step", { tests: [testCase("Replay", "/recordings/abc/1.webm")] }),
+    ]);
+    expect(test?.video).toBe(`${API}/recordings/abc/1.webm`);
+  });
+
+  it("keeps a case the browser tests didn't verify", () => {
+    const unverified = { ...testCase("Unverified", ""), passed: null };
+    expect(testsFrom([event(1, "step", { tests: [unverified] })])[0]?.passed).toBeNull();
+  });
+
   it("skips entries that aren't test cases", () => {
     expect(
       testsFrom([event(1, "step", { tests: [null, { title: 3 }, testCase("Real", "")] })]),

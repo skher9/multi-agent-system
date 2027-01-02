@@ -38,11 +38,16 @@ def rubric_text() -> str:
 
 
 def find_quote(text: str, quote: str) -> int:
-    """The 1-based line where `quote` starts in `text`, comparing with spaces and line
-    breaks squeezed (models reflow indentation); 0 if it isn't there."""
+    """The 1-based line where `quote` first starts in `text`, comparing with spaces and
+    line breaks squeezed (models reflow indentation); 0 if it isn't there."""
+    return next(iter(quote_lines(text, quote)), 0)
+
+
+def quote_lines(text: str, quote: str) -> list[int]:
+    """Every 1-based line where `quote` starts in `text` (squeezed as in find_quote)."""
     wanted = _squeeze(quote)
     if len(wanted) < MIN_QUOTE_CHARS:
-        return 0
+        return []
     pieces: list[str] = []
     starts: list[tuple[int, int]] = []  # (offset in the squeezed text, line number)
     offset = 0
@@ -52,10 +57,16 @@ def find_quote(text: str, quote: str) -> int:
             starts.append((offset, number))
             pieces.append(squeezed)
             offset += len(squeezed) + 1
-    found = " ".join(pieces).find(wanted)
-    if found < 0:
-        return 0
-    return max(number for start, number in starts if start <= found)
+    joined, found, lines = " ".join(pieces), [], []
+    at = joined.find(wanted)
+    while at >= 0:
+        found.append(at)
+        at = joined.find(wanted, at + 1)
+    for position in found:
+        line = max(number for start, number in starts if start <= position)
+        if line not in lines:
+            lines.append(line)
+    return lines
 
 
 def _squeeze(text: str) -> str:

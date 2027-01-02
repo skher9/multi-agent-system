@@ -76,8 +76,9 @@ def repo(tmp_path: Path) -> Path:
     return root
 
 
-def checked(repo: Path) -> type[Plan]:
-    return _checked_plan(len(SPEC.acceptance_criteria), repo)
+def checked(repo: Path, tracked: set[str] | None = None) -> type[Plan]:
+    files = {"src/app/page.tsx"} if tracked is None else tracked
+    return _checked_plan(len(SPEC.acceptance_criteria), repo, files)
 
 
 def test_a_good_plan_passes(repo: Path) -> None:
@@ -232,3 +233,28 @@ def test_what_the_ticket_relies_on_must_exist_or_be_a_conflict(repo: Path) -> No
     question = {"description": "No login system", "question": "Which login?"}
     blocked = {**GOOD_PLAN, "relies_on": [login], "conflicts": [question], "subtasks": []}
     assert checked(repo).model_validate(blocked).conflicts
+
+
+@pytest.mark.parametrize("evidence", [".", "src", "src/app", "/etc/hosts", "../x"])
+def test_plan_evidence_must_be_a_tracked_file(repo: Path, evidence: str) -> None:
+    """A folder or a path outside the repo "proved" a login that didn't exist [F-36]."""
+    reliance = {"thing": "the login system", "evidence": evidence}
+    with pytest.raises(ValidationError, match="doesn't exist"):
+        checked(repo).model_validate({**GOOD_PLAN, "relies_on": [reliance]})
+
+
+def test_plan_evidence_accepts_a_tracked_file_only(repo: Path) -> None:
+    reliance = {"thing": "the home page", "evidence": "src/app/page.tsx"}
+    plan = {**GOOD_PLAN, "relies_on": [reliance]}
+    assert checked(repo).model_validate(plan).relies_on
+    (repo / "notes.txt").write_text("untracked")
+    with pytest.raises(ValidationError, match="doesn't exist"):
+        untracked = {"thing": "notes", "evidence": "notes.txt"}
+        checked(repo).model_validate({**GOOD_PLAN, "relies_on": [untracked]})
+
+
+def test_every_change_belongs_to_a_subtask(repo: Path) -> None:
+    """A change in no subtask is never built, so the plan is sent back [F-38]."""
+    subtask = {**GOOD_PLAN["subtasks"][0], "files": ["src/app/contact/page.tsx"]}
+    with pytest.raises(ValidationError, match="in no subtask"):
+        checked(repo).model_validate({**GOOD_PLAN, "subtasks": [subtask]})

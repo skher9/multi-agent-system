@@ -173,7 +173,9 @@ def test_runs_on_own_project_check_ticket_owner_and_budget(
 ) -> None:
     sent: list[list[Any]] = []
     monkeypatch.setattr(
-        celery_app, "send_task", lambda name, args: sent.append(args) or SimpleNamespace(id="j")
+        celery_app,
+        "send_task",
+        lambda name, args, **_: sent.append(args) or SimpleNamespace(id="j"),
     )
     project = connect_both()["project_id"]
     run = {"ticket": "ACME-3", "project_id": project}

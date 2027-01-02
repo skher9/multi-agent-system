@@ -7,6 +7,14 @@ import { TONE_SHADOW } from "@/components/ui/tone";
 
 import type { TestCase } from "@/lib/runs/tests";
 
+// How each result reads; null = the browser tests didn't report, so nothing is verified
+function result(passed: boolean | null) {
+  if (passed === null) return { mark: "?", word: "Not verified", color: "text-muted" };
+  return passed
+    ? { mark: "✓", word: "Passed", color: "text-ok" }
+    : { mark: "✕", word: "Failed", color: "text-bad" };
+}
+
 /**
  * How QA tested the ticket: every test case with its result, and a recording of the
  * browser doing the steps. Closed at first; "Watch the testing" opens the player.
@@ -16,7 +24,8 @@ export function TestingPanel({ tests }: { tests: TestCase[] }) {
   const [picked, setPicked] = useState(0);
   if (tests.length === 0) return null;
 
-  const passed = tests.filter((test) => test.passed).length;
+  const passed = tests.filter((test) => test.passed === true).length;
+  const unverified = tests.filter((test) => test.passed === null).length;
   const recorded = tests.some((test) => test.video);
   const current = tests[Math.min(picked, tests.length - 1)];
   const allPassed = passed === tests.length;
@@ -30,6 +39,7 @@ export function TestingPanel({ tests }: { tests: TestCase[] }) {
         <div className="mr-auto">
           <p className="font-display text-xl">
             Tested in a real browser: {passed} of {tests.length} test cases passed
+            {unverified > 0 && `, ${unverified} not verified`}
           </p>
           <p className="text-sm text-muted">
             {recorded
@@ -55,11 +65,11 @@ export function TestingPanel({ tests }: { tests: TestCase[] }) {
                     index === picked ? "bg-sky shadow-hard-sm" : "bg-surface hover:-translate-y-0.5"
                   }`}
                 >
-                  <span aria-hidden className={test.passed ? "text-ok" : "text-bad"}>
-                    {test.passed ? "✓" : "✕"}
+                  <span aria-hidden className={result(test.passed).color}>
+                    {result(test.passed).mark}
                   </span>
                   <span className="flex-1">{test.title}</span>
-                  <span className="sr-only">{test.passed ? "passed" : "failed"}</span>
+                  <span className="sr-only">{result(test.passed).word}</span>
                 </button>
               </li>
             ))}
@@ -87,9 +97,7 @@ export function TestingPanel({ tests }: { tests: TestCase[] }) {
             )}
             <div className="text-sm">
               <p className="font-semibold">
-                <span className={current.passed ? "text-ok" : "text-bad"}>
-                  {current.passed ? "Passed" : "Failed"}
-                </span>{" "}
+                <span className={result(current.passed).color}>{result(current.passed).word}</span>{" "}
                 · checks acceptance criterion {current.criterion}
               </p>
               <ol className="mt-2 list-decimal space-y-0.5 pl-5 text-muted">
@@ -100,7 +108,7 @@ export function TestingPanel({ tests }: { tests: TestCase[] }) {
               <p className="mt-2 text-muted">
                 <span className="text-ink">Should see:</span> {current.expected}
               </p>
-              {!current.passed && current.error && (
+              {current.passed !== true && current.error && (
                 <pre className="mt-2 overflow-x-auto rounded-xl border-ink-line bg-rose p-3 font-mono text-xs whitespace-pre-wrap">
                   {current.error}
                 </pre>

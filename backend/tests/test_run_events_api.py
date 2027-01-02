@@ -14,7 +14,7 @@ from api.main import app
 from db.models import EventKind, User
 from db.session import make_session_factory
 from orchestrator.projects import ensure_user, record_demo_run
-from orchestrator.records import ensure_feature, ensure_project, record_event
+from orchestrator.records import ensure_feature, ensure_project, record_event, update_feature
 from services.workspace import github_remote
 from tests.conftest import TEST_USER
 
@@ -98,6 +98,10 @@ def test_timeline_links_to_ticket_repo_and_branch(
     monkeypatch.setattr(settings, "jira_project_key", None)
     key, feature_id = ticket
     repo = settings.agent_repo
+    visitor = client.get(f"/runs/{key}/events").json()  # the demo's Jira is the owner's
+    assert visitor["ticket_url"] is None and visitor["project"]["board_url"] is None
+    assert visitor["project"]["repo_url"] == f"https://github.com/{repo}"
+    monkeypatch.setattr(settings, "agent_owner_auth_id", TEST_USER.id)
     body = client.get(f"/runs/{key}/events").json()
     assert body["ticket_url"] == f"https://site.atlassian.net/browse/{key}"
     assert body["branch_url"] is None  # nothing pushed yet
@@ -138,6 +142,9 @@ def test_someone_elses_demo_run_is_invisible(
         app.dependency_overrides[current_user] = lambda: owner  # the owner sees every demo run
         assert key in [r["ticket"] for r in client.get("/runs").json()]
         monkeypatch.setattr(celery_app, "send_task", lambda *a, **k: SimpleNamespace(id="j"))
+        # Only a run that waits for a decision takes one
+        assert client.post(f"/runs/{key}/plan-decision", json=decision).status_code == 404
+        update_feature(factory, feature_id, status="waiting_for_plan_approval")
         assert client.post(f"/runs/{key}/plan-decision", json=decision).status_code == 202
     finally:
         app.dependency_overrides[current_user] = lambda: TEST_USER
