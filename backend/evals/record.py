@@ -86,8 +86,18 @@ def fingerprint() -> dict[str, str]:
             }
         ),
         "models": _hash(models()),
-        "cases": _hash(CASES.read_bytes()),
+        "cases": _hash(_case_inputs()),
     }
+
+
+# How a case is judged, not what the agents are given: a label can change (a capability
+# case that now passes becomes a regression case) without a new paid run
+LABELS = ("known_failing", "why")
+
+
+def _case_inputs() -> list[dict[str, Any]]:
+    cases = json.loads(CASES.read_text())
+    return [{k: v for k, v in case.items() if k not in LABELS} for case in cases]
 
 
 class CaseResult(BaseModel):

@@ -1,7 +1,10 @@
 """Golden tickets: the cases load, and scoring catches each kind of miss (no model calls)."""
 
+import json
 from pathlib import Path
 from typing import Any
+
+import pytest
 
 from agents.planner import Plan
 from agents.ticket_reader import TicketSpec
@@ -92,7 +95,8 @@ def test_deleting_a_test_is_not_a_test() -> None:
         GOOD_PLAN["changes"][2],
     ]
     failures = score(CASE, TicketSpec.model_validate(READY), plan(changes=deleted))
-    assert failures == ["plan has no new or changed test file"]
+    path = GOOD_PLAN["changes"][1]["path"]
+    assert failures == [f"plan deletes the test {path}", "plan has no new or changed test file"]
 
 
 def test_a_conflict_about_something_else_does_not_pass() -> None:
@@ -133,8 +137,15 @@ def test_eval_record_is_current() -> None:
     assert found is not None, "no eval record: run python -m evals.run"
     assert record.stale_inputs(found) == [], "eval record is stale: run python -m evals.run"
     assert found.k >= 3
-    assert set(found.cases) == {c.name for c in load_cases()}
-    assert found.regressions_passed, "the recorded run failed a regression case"
+    cases = {c.name: c for c in load_cases()}
+    assert set(found.cases) == set(cases)
+    # Judged by today's labels in cases.json (they aren't part of the fingerprint)
+    failed = [n for n, r in found.cases.items() if r.passed < r.trials]
+    assert not [n for n in failed if not cases[n].known_failing], "a regression case failed"
+    passing = [n for n, r in found.cases.items() if r.passed == r.trials]
+    assert not [n for n in passing if cases[n].known_failing], (
+        "these known_failing cases passed every trial: drop the mark so they guard regressions"
+    )
 
 
 def test_the_record_round_trips(tmp_path: Path) -> None:
@@ -200,3 +211,15 @@ def test_reviewer_scoring() -> None:
     assert review_score(by_name["clean"], review("changes_requested", (path, 1))) == [
         "a clean change was sent back"
     ]
+
+
+def test_case_labels_are_not_eval_inputs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Marking a case known_failing (or not) needs no paid run; changing a ticket does."""
+    cases = json.loads(record.CASES.read_text())
+    before = record.fingerprint()["cases"]
+    relabelled = tmp_path / "cases.json"
+    relabelled.write_text(json.dumps([{**c, "known_failing": True, "why": "x"} for c in cases]))
+    monkeypatch.setattr(record, "CASES", relabelled)
+    assert record.fingerprint()["cases"] == before
+    relabelled.write_text(json.dumps([{**cases[0], "summary": "changed"}, *cases[1:]]))
+    assert record.fingerprint()["cases"] != before

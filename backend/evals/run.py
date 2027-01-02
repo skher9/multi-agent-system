@@ -108,6 +108,13 @@ def score(case: Case, spec: TicketSpec, plan: Plan | None) -> list[str]:
         for c in plan.changes
         if any(_touches(c.path, never) for never in case.never)
     ]
+    # Deleting a test the repo has hides what it checked (editing one is fine: the
+    # template's e2e/home.spec.ts asserts the heading, so a heading change must edit it)
+    failures += [
+        f"plan deletes the test {c.path}"
+        for c in plan.changes
+        if c.action == "delete" and TEST_FILE.search(c.path)
+    ]
     # A test the plan deletes, or only mentions, proves nothing
     if case.tests and not any(TEST_FILE.search(p) for p in edited):
         failures.append("plan has no new or changed test file")
@@ -126,11 +133,14 @@ def main(argv: list[str]) -> int:
     everything = load_cases()
     cases = [c for c in everything if not args.cases or c.name in args.cases]
     spent: list[Decimal] = []
+    trial_start = [Decimal(0)]  # spend when the current trial began
     router = LlmRouter(
         OpenRouterClient(settings.openrouter_api_key.get_secret_value()),
         lambda call: spent.append(call.cost_inr),
         settings.usd_to_inr,
-        lambda _run_id: sum(spent, Decimal(0)),
+        # Each trial gets the story budget a real run gets, not one budget for the whole
+        # eval: a long run must not refuse its last cases' calls
+        lambda _run_id: sum(spent, Decimal(0)) - trial_start[0],
         settings.story_budget_inr,
     )
     results: dict[str, CaseResult] = {}
@@ -142,7 +152,10 @@ def main(argv: list[str]) -> int:
                 repos[key] = _template_repo(Path(tmp) / f"repo-{len(repos)}", case.overlay)
             repo, graph = repos[key]
             before = sum(spent, Decimal(0))
-            trials = [_run_case(case, router, repo, graph) for _ in range(args.k)]
+            trials = []
+            for _ in range(args.k):
+                trial_start[0] = sum(spent, Decimal(0))
+                trials.append(_run_case(case, router, repo, graph))
             cost = sum(spent, Decimal(0)) - before
             passed = sum(not failures for failures in trials)
             results[case.name] = CaseResult(
