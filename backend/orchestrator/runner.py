@@ -299,6 +299,7 @@ def make_review(
     step(on_event, Role.REVIEWER, f"Reading the changes on {branch}")
     with cloned(pipeline, Role.REVIEWER, on_event) as workspace:
         workspace.checkout(branch)
+        design = load_design(pipeline, spec, workspace.path, Role.REVIEWER, on_event)
         return review_changes(
             pipeline.router,
             spec,
@@ -309,6 +310,7 @@ def make_review(
             dev_summary=dev_summary,
             previous=previous,
             rules=project_rules(pipeline.factory, pipeline.project_id),
+            design=design,
             on_event=on_event,
             strong_reason=reviewer_tier(plan, 1 if previous is None else 2),
         )
@@ -452,6 +454,7 @@ def make_verify(
                     plan,
                     workspace,
                     agent_run_id=run_id,
+                    rules=project_rules(pipeline.factory, pipeline.project_id),
                     on_event=events(run_id),
                     record_to=workspace.path.parent / "recordings",
                 )

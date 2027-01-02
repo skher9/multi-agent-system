@@ -312,8 +312,8 @@ def run_agent[T: BaseModel](
                 switch_up(f"the same {name} call {MAX_SAME_CALL} times")
                 result = (
                     f"ERROR: you made this exact call {MAX_SAME_CALL - 1} times in a row already "
-                    "and got the same answer. Change your approach, or call "
-                    f"{FINISH} (or problem) with what you know."
+                    "and got the same answer. Try a different call, or call "
+                    f"{FINISH} with what you know."
                 )
             else:
                 used += 1

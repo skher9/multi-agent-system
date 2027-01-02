@@ -340,9 +340,14 @@ def test_qa_writes_only_e2e_tests_and_they_must_pass(
             PLAN,
             ws,
             agent_run_id=1,
+            rules=["Find elements by role (a reviewer asked)"],
             on_event=lambda _kind, data: events.append(data),
         )
         assert not (ws.path / "src/app/page.tsx").exists()
+    # QA sees the repo and its reviewers' rules, like the other agents [P4-3]
+    task = script.sent[0]["messages"][1]["content"]
+    assert task.startswith("<project_context>") and "<ticket>" in task
+    assert task.endswith("<repo_rules>\n- Find elements by role (a reviewer asked)\n</repo_rules>")
     assert files == ["e2e/contact.spec.ts"]
     # No Playwright report: the exit code alone proves nothing per case [F-40]
     assert [case.passed for case in result.cases] == [None, None]

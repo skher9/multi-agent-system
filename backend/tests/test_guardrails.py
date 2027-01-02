@@ -8,6 +8,7 @@ from typing import Any
 import httpx2
 import pytest
 
+from agents import skills
 from agents.loop import CLEARED, _clear_old_tool_results
 from agents.project_context import file_blocks, project_context
 from agents.repo_tools import MAX_LIBRARY_READS, RepoTools
@@ -124,14 +125,58 @@ def test_an_agent_turn_stops_at_its_role_cap() -> None:
 
 
 def test_skills_catalog_and_loading(repo: Path) -> None:
-    (repo / "package.json").write_text(json.dumps({"devDependencies": {"vitest": "5"}}))
+    (repo / "package.json").write_text(json.dumps({"name": "nextjs-starter"}))
     text = project_context(repo, ["package.json"])
-    assert "<skills>" in text and "testing-unit" in text
-    assert "nextjs-app-router" not in text  # next isn't in this package.json
+    assert "<skills>" in text and "testing-unit" in text and "nextjs-app-router" in text
+    assert "figma-design-to-code" not in text  # no design in this run
+    assert "Load one with load_skill" not in text  # how to use them is in the prompts
     t = tools(repo)
     assert "afterEach(cleanup)" in t.call("load_skill", '{"name": "testing-unit"}')
     assert "already loaded" in t.call("load_skill", '{"name": "testing-unit"}')
-    assert "no skill" in t.call("load_skill", '{"name": "nextjs-app-router"}')
+    assert "no skill" in t.call("load_skill", '{"name": "figma-design-to-code"}')
+
+
+def test_starter_skills_only_for_the_starter_and_figma_only_with_a_design(repo: Path) -> None:
+    """The starter's skills describe its own setup: another repo with vitest and next
+    doesn't get them [F-53]. The Figma skill is for runs with a design [D32]."""
+    deps = {"next": "16.4.5", "vitest": "5", "@playwright/test": "1.64.0"}
+    (repo / "package.json").write_text(json.dumps({"name": "shop", "dependencies": deps}))
+    assert skills.skills_for(repo) == []
+    assert [s.name for s in skills.skills_for(repo, has_design=True)] == ["figma-design-to-code"]
+    assert "figma-design-to-code" in project_context(repo, [], has_design=True)
+    designed = tools(repo, has_design=True)
+    assert "# Building a screen" in designed.call("load_skill", '{"name": "figma-design-to-code"}')
+    (repo / "package.json").write_text("not json")
+    assert skills.skills_for(repo) == []
+
+
+@pytest.mark.parametrize(
+    ("when", "kind"),
+    [
+        ("vitest in package.json", "package vitest"),
+        ('"@playwright/test" in package.json', "package @playwright/test"),
+        ("template nextjs-starter", "template nextjs-starter"),
+        ("figma", "figma"),
+        ("always", ""),
+        ("", ""),
+    ],
+)
+def test_skill_when_kinds(when: str, kind: str) -> None:
+    assert skills._when(when) == kind
+
+
+def test_a_misspelt_skill_when_fails_loudly() -> None:
+    with pytest.raises(ValueError, match="unknown skill `when`"):
+        skills._when("figma design")
+
+
+def test_every_bundled_skill_parses() -> None:
+    assert {s.name: s.when for s in skills.all_skills()} == {
+        "figma-design-to-code": "figma",
+        "nextjs-app-router": "template nextjs-starter",
+        "testing-e2e": "template nextjs-starter",
+        "testing-unit": "template nextjs-starter",
+    }
 
 
 def test_files_handed_over_count_as_read(repo: Path) -> None:

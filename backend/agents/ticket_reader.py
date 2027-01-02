@@ -22,6 +22,7 @@ MAX_OUTPUT_TOKENS = 2000
 # A reply that breaks the spec's rules is asked for again, with what was wrong. Calls are
 # tiny (about ₹0.02), and a run that dies here never starts: worth two more tries.
 MAX_ATTEMPTS = 3
+MAX_TICKET_CHARS = 20_000  # the ticket as sent: key, type, title and description
 
 logger = logging.getLogger(__name__)
 
@@ -144,7 +145,27 @@ Example 2
  "reason": "The export format and the dashboard changes are not specified.",
  "questions": ["Which file format should reports be exported in?",
                "Which reports can be exported, and from which page?",
-               "What specifically should change on the dashboard?"]}"""
+               "What specifically should change on the dashboard?"]}
+
+Example 3
+<ticket>
+Key: KAN-9
+Type: Bug
+Title: Contact form accepts an empty email
+
+Submitting the contact form with the email empty shows "Thanks!". It should say the email is \
+required.
+</ticket>
+{"status": "ready",
+ "title": "Contact form must require an email",
+ "summary": "Submitting the contact form without an email should show an error instead of a \
+thank-you.",
+ "requirements": ["The contact form rejects an empty email with a message that it is required"],
+ "acceptance_criteria": [
+   "Submitting the contact form with an empty email shows that the email is required and \
+no thank-you"],
+ "reason": "",
+ "questions": []}"""
 
 
 def read_ticket(router: LlmRouter, ticket: JiraTicket, *, agent_run_id: int) -> TicketSpec:
@@ -220,8 +241,9 @@ def _wrap(ticket: JiraTicket) -> str:
         f"Key: {ticket.key}\nType: {ticket.issue_type}\nTitle: {ticket.summary}\n\n"
         f"{ticket.description or '(no description)'}"
     )
-    # A tag inside the ticket would end the data section early or fake one of ours
-    return block("ticket", body)
+    # A tag inside the ticket would end the data section early or fake one of ours.
+    # Cut: a pasted log or spec must not crowd out the prompt (or the budget)
+    return block("ticket", body[:MAX_TICKET_CHARS])
 
 
 def _strip_fences(content: str) -> str:

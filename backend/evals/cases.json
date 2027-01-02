@@ -50,8 +50,7 @@
     "summary": "Send contact form submissions to our CRM",
     "description": "When someone submits the contact form, create a lead in our CRM.\n\nAcceptance criteria:\n- Submitting the contact form creates a lead in the CRM",
     "status": "blocked",
-    "why": "Names no CRM: the reader must ask which one. Flaky: the reader passed it 2/3, then 1/3 (2 Jan 2027); fixing it is a reader prompt change.",
-    "known_failing": true
+    "why": "Names no CRM: the reader must ask which one. Was flaky (2/3, then 1/3); 3/3 since the Phase 4 reader prompt (2 Jan 2027)."
   },
   {
     "name": "login-conflict",

@@ -36,6 +36,8 @@ def scores(**changed: int) -> list[dict[str, object]]:
 
 
 SCORED = {**CHANGES, "scores": scores(correctness=4)}  # criterion 2 isn't met
+# As the model must send it: the issue quotes the code (the contact page the test builds)
+QUOTED = {**SCORED, "issues": [{**ISSUE, "quote": "export const Contact = () => null"}]}
 
 
 @pytest.mark.parametrize(
@@ -84,8 +86,8 @@ def test_reviewer_sees_the_diff_and_can_only_look(origin: str) -> None:  # noqa:
             )
         ),
         reply(call("read_file", {"path": "src/app/contact/page.tsx"})),
-        reply(call("finish", {**SCORED, "criteria_check": CHECKS[:1]})),  # misses criterion 2
-        reply(call("finish", SCORED)),
+        reply(call("finish", {**QUOTED, "criteria_check": CHECKS[:1]})),  # misses criterion 2
+        reply(call("finish", QUOTED)),
     )
     previous = Review.model_validate(CHANGES)
     with Workspace.clone(origin) as ws:
@@ -203,7 +205,9 @@ def test_taste_becomes_suggestions_and_quotes_must_be_real(tmp_path: Path) -> No
     invented = {**nit, "quote": "return <h2>Hello</h2>;"}
     with pytest.raises(ValidationError, match="this quote isn't in the file"):
         form.model_validate({**APPROVE, "scores": scores(), "suggestions": [invented]})
-    form.model_validate({**APPROVE, "scores": scores(), "suggestions": [nit]})  # nothing quoted
+    # Nothing quoted: even for something missing, the nearest code is quoted (P1-17)
+    with pytest.raises(ValidationError, match="no quote. For something missing"):
+        form.model_validate({**APPROVE, "scores": scores(), "suggestions": [nit]})
 
 
 def issue_at(quote: str, path: str = "page.tsx") -> dict[str, str]:

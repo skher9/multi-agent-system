@@ -1,9 +1,9 @@
 ---
 name: nextjs-app-router
 description: Next.js 16 App Router essentials for this repo: pages, layouts, links, metadata, server vs client components, typed props. Load before adding or changing a route or component.
-when: next in package.json
+when: template nextjs-starter
 ---
-# Next.js 16 App Router (verified against the bundled docs, next 16.4.1)
+# Next.js 16 App Router (verified against the bundled docs, next 16.4.5)
 
 This is the summary AGENTS.md wants you to get from node_modules/next/dist/docs. Open a
 docs page only if this doesn't answer your question; name the exact file, don't browse.

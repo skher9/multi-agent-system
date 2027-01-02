@@ -22,9 +22,9 @@ from agents.redact import redact
 BLOCK_TAGS = (
     "changed_files", "check_failures", "code_graph_report", "conversation", "design",
     "developer_summary", "diff", "earlier_subtasks", "existing_rules", "file", "file_tree",
-    "plan", "plan_feedback", "plan_files", "previous_review", "project_context", "question",
-    "relevant_files", "repo_rules", "review_comments", "rubric", "scanner_findings",
-    "skills", "stack", "ticket", "what_was_built",
+    "plan", "plan_feedback", "plan_files", "pr_comments", "previous_review", "project_context",
+    "question", "relevant_files", "repo_rules", "review_comments", "rubric",
+    "scanner_findings", "skills", "stack", "ticket", "what_was_built",
 )  # fmt: skip
 
 _TAG = re.compile(r"<(\s*/?\s*)(" + "|".join(BLOCK_TAGS) + r")\b", re.IGNORECASE)

@@ -1,7 +1,7 @@
 ---
 name: figma-design-to-code
 description: How to build a screen from the <design> block (a Figma frame): layout, tokens, assets, components, and the checks before finishing. Load before writing any code for a ticket with a design.
-when: always
+when: figma
 ---
 # Building a screen from a Figma design
 
