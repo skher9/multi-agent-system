@@ -103,7 +103,7 @@ def _case_inputs() -> list[dict[str, Any]]:
 class CaseResult(BaseModel):
     passed: int  # trials that passed
     trials: int
-    known_failing: bool = False  # a capability case: reported, doesn't fail the run
+    known_failing: bool = False  # as labelled at run time (the test reads cases.json)
     failures: list[str] = []  # from the trials that failed, first few
     cost_inr: str = "0"
 
@@ -115,11 +115,6 @@ class Record(BaseModel):
     fingerprint: dict[str, str]
     cases: dict[str, CaseResult]
     total_cost_inr: str
-
-    @property
-    def regressions_passed(self) -> bool:
-        """Every case not marked known_failing passed all its trials."""
-        return all(c.passed == c.trials for c in self.cases.values() if not c.known_failing)
 
 
 def write_record(

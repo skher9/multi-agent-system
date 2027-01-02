@@ -156,7 +156,7 @@ def test_the_record_round_trips(tmp_path: Path) -> None:
     written = record.write_record(3, results, "4.20", tmp_path / "latest.json")
     loaded = record.load_record(tmp_path / "latest.json")
     assert loaded is not None
-    assert loaded == written and loaded.regressions_passed
+    assert loaded == written
     assert record.stale_inputs(loaded) == []
     changed = loaded.model_copy(
         update={"fingerprint": {**loaded.fingerprint, "planner_prompt": "x"}}
