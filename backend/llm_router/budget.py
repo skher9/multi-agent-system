@@ -74,6 +74,10 @@ class DailyBudgetExceededError(BudgetExceededError):
 class VisitorBudgetExceededError(DailyBudgetExceededError):
     """Visitors' runs used their share of the day's model budget."""
 
+    def __init__(self, spent_inr: Decimal, budget_inr: Decimal) -> None:
+        super().__init__(spent_inr, budget_inr)
+        self.args = (f"visitors' daily share used: ₹{spent_inr} of ₹{budget_inr} in 24 hours",)
+
 
 class SandboxBudgetExceededError(DailyBudgetExceededError):
     """The last 24 hours of cloud sandboxes used the daily sandbox minutes."""

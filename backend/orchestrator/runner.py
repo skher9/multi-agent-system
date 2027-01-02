@@ -781,6 +781,7 @@ class _Run:
             # The decision was taken, then the run stopped (a deploy): its job, back on
             # the queue, carries the run on from where it stopped. No revision check: the
             # API queues decisions only while a plan waits, so only that job gets here
+            recount_crashed_fix(graph, config)
             graph_input = None
         elif plan_decision is not None:
             asked = saved.interrupts[0].value if saved is not None and waiting else None
