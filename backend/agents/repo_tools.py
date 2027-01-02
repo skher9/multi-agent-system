@@ -556,11 +556,12 @@ class RepoTools:
             return False
         return isinstance(scripts, dict) and "build" in scripts
 
-    def run_checks(self, *, build: bool = False) -> list[str]:
+    def run_checks(self, *, build: bool = False, only: tuple[str, ...] = ()) -> list[str]:
         """Run every check in CHECKS; return the failures with their output (empty: all pass).
-        build=True (the gate) also builds the app, if the repo has a build script."""
+        build=True (the gate) also builds the app, if the repo has a build script.
+        only: just these checks (e.g. QA's tests need lint and typecheck, not unit tests)."""
         failures = []
-        checks = dict(CHECKS)
+        checks = {name: CHECKS[name] for name in only} if only else dict(CHECKS)
         if build and self.has_build_script():
             checks[BUILD_CHECK[0]] = BUILD_CHECK[1]
         for name, command in checks.items():

@@ -322,11 +322,23 @@ def make_fix(
     branch: str,
     run_id: int,
     on_event: EventSink = ignore_events,
+    *,
+    base_sha: str = "",
 ) -> tuple[DevResult, str]:
-    """Clone the agent's branch, fix the review's issues, commit on top and push."""
+    """Clone the agent's branch, fix the review's issues, commit on top and push.
+    base_sha (the planned commit): the fix's finish must pass the whole gate, like
+    verify's, not only the checks (none given: only the checks)."""
     step(on_event, Role.DEVELOPER, f"Fixing {len(review.issues)} review comment(s)")
     with cloned(pipeline, Role.DEVELOPER, on_event) as workspace:
         workspace.checkout(branch)
+        tools = RepoTools(workspace, typecheck_after_edit=False)
+        deletions = {c.path for c in plan.changes if c.action == "delete"}
+
+        def gate_failures() -> list[str]:
+            if error := tools.install():
+                return [f"installing the packages failed:\n{error}"]
+            return run_gate(tools, workspace, base_sha, deletions).failures
+
         dev = developed(
             partial(
                 develop_ticket,
@@ -336,6 +348,7 @@ def make_fix(
                 workspace,
                 agent_run_id=run_id,
                 review=review,
+                check=gate_failures if base_sha else None,
                 rules=project_rules(pipeline.factory, pipeline.project_id),
                 on_event=on_event,
             )
@@ -732,8 +745,8 @@ class _Run:
             make_review=lambda spec, plan, branch, base, summary, previous, run_id: make_review(
                 pipeline, spec, plan, branch, base, summary, previous, run_id, events(run_id)
             ),
-            make_fix=lambda key, spec, plan, review, branch, run_id: make_fix(
-                pipeline, key, spec, plan, review, branch, run_id, events(run_id)
+            make_fix=lambda key, spec, plan, review, branch, run_id, base: make_fix(
+                pipeline, key, spec, plan, review, branch, run_id, events(run_id), base_sha=base
             ),
             comment_pr=lambda number, body: comment_pr(pipeline, number, body),
             make_verify=lambda key, spec, plan, branch, base: make_verify(

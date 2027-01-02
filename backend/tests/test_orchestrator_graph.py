@@ -21,6 +21,7 @@ from agents.reviewer import Review
 from agents.ticket_reader import TicketSpec
 from llm_router.router import LlmRouter
 from orchestrator.graph import (
+    FIX_CHECKS_NOTE,
     MAX_FIXES,
     MAX_REVISIONS,
     PipelineStop,
@@ -180,9 +181,17 @@ class Fakes:
         return Review.model_validate(self._reviews.pop(0))
 
     def _make_fix(
-        self, key: str, spec: TicketSpec, plan: Plan, review: Review, branch: str, run_id: int
+        self,
+        key: str,
+        spec: TicketSpec,
+        plan: Plan,
+        review: Review,
+        branch: str,
+        run_id: int,
+        base: str,
     ) -> tuple[DevResult, str]:
         assert review.issues[0].problem == "No thanks"
+        assert base == "abc123"  # the gate checks the fix since the planned commit
         self.fixed.append(branch)
         dev = DevResult(summary="Added thanks", changed_files=[], problem=self._fix_problem)
         return dev, f"fix{len(self.fixed)}"
@@ -435,7 +444,9 @@ def test_reviewer_gets_only_summaries_and_the_previous_review() -> None:
     build_graph().invoke({"ticket_key": "KAN-4"}, context=fakes.context)
     (first_summary, first_previous), (second_summary, second_previous) = fakes.review_inputs
     assert (first_summary, first_previous) == ("Added the contact page", None)
-    assert second_summary == "Added the contact page\n\nLatest fixes:\nAdded thanks"
+    assert second_summary == (
+        f"Added the contact page\n\nLatest fixes:\nAdded thanks\n\n{FIX_CHECKS_NOTE}"
+    )  # round 2 knows the gate ran again, and that the browser tests didn't
     assert second_previous is not None and second_previous.issues[0].problem == "No thanks"
 
 

@@ -128,9 +128,10 @@ class RunContext:
     # make_review(spec, plan, branch, base_sha, developer summary, previous review,
     # agent_run_id) -> Review
     make_review: Callable[[TicketSpec, Plan, str, str, str, Review | None, int], Review]
-    # make_fix(ticket_key, spec, plan, review, branch, agent_run_id) -> (dev result, head
-    # sha): the developer fixes the issues on the branch, then commits and pushes
-    make_fix: Callable[[str, TicketSpec, Plan, Review, str, int], tuple[DevResult, str]]
+    # make_fix(ticket_key, spec, plan, review, branch, agent_run_id, base sha) -> (dev
+    # result, head sha): the developer fixes the issues on the branch, then commits and
+    # pushes; its finish must pass the same gate as verify (checks and scans since base)
+    make_fix: Callable[[str, TicketSpec, Plan, Review, str, int, str], tuple[DevResult, str]]
     # comment_pr(number, markdown): posts on the PR's conversation
     comment_pr: Callable[[int, str], None]
     # make_verify(ticket_key, spec, plan, branch, base_sha) -> VerifyResult: the gate on the
@@ -354,6 +355,7 @@ def review(state: RunState, runtime: Runtime[RunContext]) -> Update:
             )
         if "fix_dev" in state:
             summary += f"\n\nLatest fixes:\n{state['fix_dev']['summary']}"
+            summary += f"\n\n{FIX_CHECKS_NOTE}"
         result = ctx.make_review(
             TicketSpec.model_validate(state["spec"]),
             Plan.model_validate(state["plan"]),
@@ -364,6 +366,13 @@ def review(state: RunState, runtime: Runtime[RunContext]) -> Update:
             run_id,
         )
     return {"review": result.model_dump(), "reviews": state.get("reviews", 0) + 1}
+
+
+# What the reviewer is told about a fix round's checks, so round 2 knows what ran
+FIX_CHECKS_NOTE = (
+    "After the fixes, lint, typecheck, unit tests, the build and the placeholder and "
+    "secret scans ran again and passed. The browser tests did not run again."
+)
 
 
 def route_after_review(state: RunState) -> Literal["count_fix", "post_review"]:
@@ -397,6 +406,7 @@ def fix(state: RunState, runtime: Runtime[RunContext]) -> Update:
                 Review.model_validate(state["review"]),
                 state["branch"],
                 run_id,
+                state["commit_sha"],
             )
     except PipelineStop as stop:
         return {"problem": str(stop)}

@@ -285,8 +285,30 @@ def report(folder: Path, failed: tuple[str, ...] = (), skip: tuple[str, ...] = (
     (folder / "report.json").write_text(json.dumps({"suites": [{"specs": specs}]}))
 
 
+class CheckQueue(list[list[str]]):
+    """Failures for the next check runs (empty: pass), and which checks each run asked for."""
+
+    checked: list[tuple[str, ...]]
+
+
 @pytest.fixture
-def e2e(monkeypatch: pytest.MonkeyPatch) -> list[tuple[int, str]]:
+def qa_checks(monkeypatch: pytest.MonkeyPatch) -> CheckQueue:
+    """Fake lint and typecheck at QA's finish: append failures; default passes."""
+    queue = CheckQueue()
+    queue.checked = []
+
+    def run_checks(
+        self: RepoTools, *, build: bool = False, only: tuple[str, ...] = ()
+    ) -> list[str]:
+        queue.checked.append(only)
+        return queue.pop(0) if queue else []
+
+    monkeypatch.setattr(RepoTools, "run_checks", run_checks)
+    return queue
+
+
+@pytest.fixture
+def e2e(monkeypatch: pytest.MonkeyPatch, qa_checks: CheckQueue) -> list[tuple[int, str]]:
     """Fake browser test runs: append (exit code, output); default passes."""
     runs: list[tuple[int, str]] = []
     monkeypatch.setattr(RepoTools, "install", lambda self: "")
@@ -340,6 +362,7 @@ def test_qa_writes_only_e2e_tests_and_they_must_pass(
 def test_qa_reuses_a_browser_run_until_a_test_file_changes(
     origin: str,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
+    qa_checks: CheckQueue,
 ) -> None:
     runs: list[int] = []
     monkeypatch.setattr(RepoTools, "install", lambda self: "")
@@ -368,6 +391,7 @@ def test_qa_results_come_from_the_report_not_the_agent(
     origin: str,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    qa_checks: CheckQueue,
 ) -> None:
     thanks = CASES["cases"][1]["title"]
     # Run 1: the second case has no test. Run 2: it fails. The agent says nothing failed
@@ -436,10 +460,31 @@ def test_qa_finish_refuses_skip_or_only_in_e2e_files(
     assert "remove test.skip" in results[2] and "e2e/contact.spec.ts" in results[2]
 
 
+def test_qa_tests_must_pass_lint_and_typecheck(
+    origin: str,  # noqa: F811
+    e2e: list[tuple[int, str]],
+    qa_checks: CheckQueue,
+) -> None:
+    """QA's tests come after the gate: lint failing on them would fail the PR's CI."""
+    qa_checks.append(["lint failed (exit code 1):\ne2e/contact.spec.ts: no-unused-vars"])
+    script = Script(
+        reply(call("plan_cases", CASES)),
+        reply(call("create_file", TEST_FILE)),
+        reply(call("finish", QA_DONE)),  # lint fails
+        reply(call("finish", QA_DONE)),
+    )
+    with Workspace.clone(origin) as ws:
+        qa_ticket(script.router(), SPEC, PLAN, ws, agent_run_id=1)
+    results = [m["content"] for m in script.sent[-1]["messages"] if m["role"] == "tool"]
+    assert "must pass lint and typecheck" in results[-1] and "no-unused-vars" in results[-1]
+    assert qa_checks.checked == [("lint", "typecheck")] * 2
+
+
 def test_duplicate_and_skipped_titles_are_rejected(
     origin: str,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    qa_checks: CheckQueue,
 ) -> None:
     first = CASES["cases"][0]["title"]
     runs = ["duplicate", "skipped", "ok"]

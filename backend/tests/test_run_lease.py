@@ -69,7 +69,13 @@ def wire(monkeypatch: pytest.MonkeyPatch, fakes: Fakes, plan: Callable[..., Any]
     monkeypatch.setattr(runner, "make_code", lambda _p, *a: fakes._make_code(*a[:5]))
     monkeypatch.setattr(runner, "make_verify", lambda _p, *a: fakes._make_verify(*a[:5]))
     monkeypatch.setattr(runner, "make_review", lambda _p, *a: fakes._make_review(*a[:7]))
-    monkeypatch.setattr(runner, "make_fix", lambda _p, *a: fakes._make_fix(*a[:6]))
+    monkeypatch.setattr(
+        runner,
+        "make_fix",
+        lambda _p, key, spec, plan, review, branch, run_id, _e, base_sha: fakes._make_fix(
+            key, spec, plan, review, branch, run_id, base_sha
+        ),
+    )
     monkeypatch.setattr(runner, "open_pr", lambda _p, *a: fakes._open_pr(*a))
     monkeypatch.setattr(runner, "comment_pr", lambda _p, n, body: fakes.pr_comments.append(body))
 

@@ -65,6 +65,36 @@ def test_developer_loop_error_becomes_needs_human(
     assert BRANCH not in git("branch", "--list", cwd=remote(pipeline))  # nothing pushed
 
 
+def test_a_fix_round_must_pass_the_whole_gate(
+    pipeline: runner.Pipeline, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The review fix used to pass on the checks alone: the scans and the build, which
+    verify ran, were skipped [F-68]."""
+    base = branch_on_origin(pipeline)
+    gates: list[str] = []
+
+    def gate(tools: RepoTools, ws: Any, since: str, deletions: set[str]) -> GateResult:
+        gates.append(since)
+        return GateResult(passed={"secrets": False}, failures=["secrets: a.ts: API key"])
+
+    def develop(*_args: Any, check: Any, **_kwargs: Any) -> Any:
+        assert check() == ["secrets: a.ts: API key"]  # what the fix's finish must clear
+        raise AgentLoopError("gave up")
+
+    monkeypatch.setattr(runner, "run_gate", gate)
+    monkeypatch.setattr(runner, "develop_ticket", develop)
+    review = Review.model_validate(
+        {
+            "verdict": "changes_requested",
+            "summary": "x",
+            "issues": [{"path": "a.ts", "problem": "p", "fix": "f"}],
+            "criteria_check": [{"number": 1, "met": False, "test": ""}],
+        }
+    )
+    dev, _ = runner.make_fix(pipeline, "KAN-4", SPEC, PLAN, review, BRANCH, 1, base_sha=base)
+    assert gates == [base] and dev.problem
+
+
 def test_a_stuck_fix_round_becomes_needs_human(
     pipeline: runner.Pipeline, monkeypatch: pytest.MonkeyPatch
 ) -> None:
