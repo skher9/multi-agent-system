@@ -37,10 +37,10 @@ export function TestingPanel({ tests }: { tests: TestCase[] }) {
     >
       <div className="flex flex-wrap items-center gap-4 px-6 py-5">
         <div className="mr-auto">
-          <p className="font-display text-xl">
+          <h2 className="font-display text-xl">
             Tested in a real browser: {passed} of {tests.length} test cases passed
             {unverified > 0 && `, ${unverified} not verified`}
-          </p>
+          </h2>
           <p className="text-sm text-muted">
             {recorded
               ? "Each test case was recorded. Watch the browser click through it."
@@ -53,7 +53,7 @@ export function TestingPanel({ tests }: { tests: TestCase[] }) {
       </div>
 
       {open && current && (
-        <div className="grid gap-5 border-t-[1.5px] border-dashed border-ink/20 p-6 lg:grid-cols-[18rem_minmax(0,1fr)]">
+        <div className="grid gap-5 rule-t p-6 lg:grid-cols-[18rem_minmax(0,1fr)]">
           <ol className="space-y-1.5" aria-label="Test cases">
             {tests.map((test, index) => (
               <li key={test.title}>
@@ -91,7 +91,7 @@ export function TestingPanel({ tests }: { tests: TestCase[] }) {
                 Your browser can&apos;t play this recording.
               </video>
             ) : (
-              <p className="rounded-2xl border-[1.5px] border-dashed border-ink/30 px-3 py-6 text-center text-sm text-muted">
+              <p className="rounded-2xl border-slot px-3 py-6 text-center text-sm text-muted">
                 No recording for this test case.
               </p>
             )}
@@ -109,7 +109,10 @@ export function TestingPanel({ tests }: { tests: TestCase[] }) {
                 <span className="text-ink">Should see:</span> {current.expected}
               </p>
               {current.passed !== true && current.error && (
-                <pre className="mt-2 overflow-x-auto rounded-xl border-ink-line bg-rose p-3 font-mono text-xs whitespace-pre-wrap">
+                <pre
+                  tabIndex={0}
+                  className="mt-2 overflow-x-auto rounded-xl border-ink-line bg-rose p-3 font-mono text-xs whitespace-pre-wrap"
+                >
                   {current.error}
                 </pre>
               )}

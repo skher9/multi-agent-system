@@ -14,7 +14,7 @@ type Look = { variant?: keyof typeof VARIANT; size?: keyof typeof SIZE };
 
 function buttonClass({ variant = "primary", size = "md" }: Look, extra = "") {
   return [
-    "inline-flex items-center justify-center gap-2 rounded-[14px] border-ink-line font-semibold",
+    "inline-flex items-center justify-center gap-2 rounded-field border-ink-line font-semibold",
     "shadow-hard-sm transition hover:-translate-px hover:shadow-hard",
     "active:translate-0.75 active:shadow-none disabled:pointer-events-none disabled:opacity-45",
     VARIANT[variant],

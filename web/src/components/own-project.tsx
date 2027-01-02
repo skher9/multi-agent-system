@@ -8,18 +8,22 @@ import { api } from "@/lib/api/client";
 import { type OwnProjectState, useOwnProject } from "@/lib/account/account";
 
 type Kind = "jira" | "github";
+type HeadingTag = "h2" | "h3";
 
 const JIRA_TOKENS = "https://id.atlassian.com/manage-profile/security/api-tokens";
 const GITHUB_NEW_TOKEN = "https://github.com/settings/personal-access-tokens/new";
 const GITHUB_TOKENS = "https://github.com/settings/personal-access-tokens";
 
 /** Connect, check and disconnect the user's own Jira and GitHub. `numbered` shows
- * them as steps 1 and 2 (the setup page); `after` renders below, from the same state. */
+ * them as steps 1 and 2 (the setup page); `after` renders below, from the same state.
+ * `heading`: the level that fits under the page's own headings. */
 export function OwnProject({
   numbered = false,
+  heading = "h3",
   after,
 }: {
   numbered?: boolean;
+  heading?: HeadingTag;
   after?: (project: OwnProjectState) => ReactNode;
 }) {
   const { project, setProject, failed } = useOwnProject();
@@ -39,7 +43,7 @@ export function OwnProject({
 
   return (
     <div className="space-y-4">
-      <Card step={numbered ? 1 : undefined} title="Jira" done={!!project.jira}>
+      <Card step={numbered ? 1 : undefined} heading={heading} title="Jira" done={!!project.jira}>
         {project.jira ? (
           <Connected
             kind="jira"
@@ -55,7 +59,12 @@ export function OwnProject({
           <JiraForm onSaved={setProject} />
         )}
       </Card>
-      <Card step={numbered ? 2 : undefined} title="GitHub" done={!!project.github}>
+      <Card
+        step={numbered ? 2 : undefined}
+        heading={heading}
+        title="GitHub"
+        done={!!project.github}
+      >
         {project.github ? (
           <Connected
             kind="github"
@@ -77,25 +86,25 @@ export function OwnProject({
 
 function Card({
   step,
+  heading: Heading,
   title,
   done,
   children,
 }: {
   step?: number;
+  heading: HeadingTag;
   title: string;
   done: boolean;
   children: ReactNode;
 }) {
   return (
     <section className="rounded-2xl border-ink-line bg-canvas p-5">
-      <h3 className="flex items-center gap-3 font-medium">
+      <Heading className="flex items-center gap-3 font-medium">
         {step !== undefined && (
           <span
             aria-hidden
             className={`grid size-6 place-items-center rounded-full text-xs ${
-              done
-                ? "border-ink-line bg-mint"
-                : "border-[1.5px] border-dashed border-ink/30 text-muted"
+              done ? "border-ink-line bg-mint" : "border-slot text-muted"
             }`}
           >
             {done ? "✓" : step}
@@ -105,7 +114,7 @@ function Card({
         <span className={`ml-auto text-xs font-normal ${done ? "text-ok" : "text-muted"}`}>
           {done ? "Connected" : "Not connected"}
         </span>
-      </h3>
+      </Heading>
       <div className="mt-4">{children}</div>
     </section>
   );

@@ -7,6 +7,7 @@ const router = vi.hoisted(() => ({ push: vi.fn() }));
 vi.mock("@/lib/api/client", () => ({ api }));
 vi.mock("next/navigation", () => ({
   useRouter: () => router,
+  usePathname: () => "/runs",
   useSearchParams: () => new URLSearchParams(),
 }));
 
@@ -99,7 +100,6 @@ describe("StartRun", () => {
       { detail: [{ msg: "too short" }] },
       "Give the change a title (5+ characters) and say what must be true when it's done (20+ characters).",
     ],
-    [401, undefined, "Your login expired. Refresh the page and try again."],
     [500, undefined, "Couldn't start the run. Please try again."],
   ])("explains a %i in words", async (status, error, message) => {
     account();
@@ -109,6 +109,17 @@ describe("StartRun", () => {
     expect(screen.getByText(message)).toBeTruthy();
     expect(router.push).not.toHaveBeenCalled();
     expect(screen.getByText("3 of 3 free runs left")).toBeTruthy(); // nothing spent
+  });
+
+  it("offers to log in again when the login expired", async () => {
+    account();
+    api.POST.mockResolvedValue(answer(401));
+    render(<StartRun />);
+    await describeChange();
+    expect(screen.getByRole("link", { name: "Log in again" }).getAttribute("href")).toBe(
+      "/login?next=%2Fruns",
+    );
+    expect(router.push).not.toHaveBeenCalled();
   });
 
   it("names a bad Figma link on a 422", async () => {

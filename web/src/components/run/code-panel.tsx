@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 
 import { Chip } from "@/components/ui/chip";
 import { TONE_SHADOW } from "@/components/ui/tone";
 import type { RunEvent } from "@/lib/runs/types";
+import { useReducedMotion } from "@/lib/use-reduced-motion";
 
 // Typing speed: fast enough that a 100-line file appears in a few seconds
 const CHARS_PER_TICK = 24;
@@ -43,13 +44,17 @@ export function CodePanel({ events }: { events: RunEvent[] }) {
   const writes = useMemo(() => codeWrites(events), [events]);
   const latest = writes.at(-1);
   const files = useMemo(() => [...new Set(writes.map((w) => w.path))], [writes]);
+  const headingId = useId();
 
   return (
     <section
-      aria-label="Code being written"
+      aria-labelledby={headingId}
       className={`flex h-[28rem] flex-col overflow-hidden rounded-3xl border-ink-line bg-surface ${TONE_SHADOW.mint}`}
     >
-      <header className="flex items-center gap-2 border-b-[1.5px] border-dashed border-ink/20 px-4 py-3 text-xs">
+      <h2 id={headingId} className="sr-only">
+        Code being written
+      </h2>
+      <header className="flex items-center gap-2 rule-b px-4 py-3 text-xs">
         <span className="size-2.5 rounded-full border-ink-line bg-mint" aria-hidden />
         {latest ? (
           <>
@@ -68,7 +73,7 @@ export function CodePanel({ events }: { events: RunEvent[] }) {
         <p className="p-4 text-sm text-muted">Code appears here when an agent writes a file.</p>
       )}
       {files.length > 0 && (
-        <footer className="flex gap-1.5 overflow-x-auto border-t-[1.5px] border-dashed border-ink/20 px-4 py-2.5">
+        <footer tabIndex={0} className="flex gap-1.5 overflow-x-auto rule-t px-4 py-2.5">
           {files.map((path) => (
             <Chip
               key={path}
@@ -85,20 +90,23 @@ export function CodePanel({ events }: { events: RunEvent[] }) {
   );
 }
 
-/** One write, typed in character by character (the removed part of an edit shows at once). */
+/** One write, typed in character by character (the removed part of an edit shows at once;
+ * all of it does for visitors who asked for less motion). */
 function Typed({ write }: { write: CodeWrite }) {
   const target = write.content ?? write.newText ?? "";
-  const [shown, setShown] = useState(0);
+  const still = useReducedMotion();
+  const [count, setCount] = useState(0);
+  const shown = still ? target.length : count;
 
   useEffect(() => {
     if (shown >= target.length) return;
-    const timer = setTimeout(() => setShown((n) => n + CHARS_PER_TICK), TICK_MS);
+    const timer = setTimeout(() => setCount((n) => n + CHARS_PER_TICK), TICK_MS);
     return () => clearTimeout(timer);
   }, [shown, target.length]);
 
   const typed = target.slice(0, shown);
   return (
-    <pre className="flex-1 overflow-auto p-3 font-mono text-[12.5px] leading-5">
+    <pre tabIndex={0} className="flex-1 overflow-auto p-3 font-mono text-[12.5px] leading-5">
       {write.oldText !== undefined && (
         <Lines text={write.oldText} sign="-" className="bg-bad/10 text-bad" />
       )}

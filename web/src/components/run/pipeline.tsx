@@ -12,29 +12,33 @@ const ICON: Record<StageStatus, string> = {
 
 /** The five boxes, top to bottom: the one at work wears its agent's colour and lifts. */
 export function Pipeline({ stages }: { stages: Stage[] }) {
+  // The heading is for screen readers' heading list; sr-only takes no grid cell
   return (
-    <ol className="space-y-3" aria-label="Pipeline">
-      {stages.map((stage) => (
-        <li
-          key={stage.name}
-          className={`flex items-center gap-3 rounded-2xl px-4 py-3 transition ${look(stage)}`}
-        >
-          <span
-            aria-hidden
-            className={`w-5 text-center text-sm ${stage.status === "running" ? "animate-pulse" : ""} ${
-              stage.status === "done" ? "text-ok" : ""
-            }`}
+    <>
+      <h2 className="sr-only">Pipeline</h2>
+      <ol className="space-y-3" aria-label="Pipeline">
+        {stages.map((stage) => (
+          <li
+            key={stage.name}
+            className={`flex items-center gap-3 rounded-2xl px-4 py-3 transition ${look(stage)}`}
           >
-            {ICON[stage.status]}
-          </span>
-          <span className="flex-1">
-            <span className="block font-semibold">{stage.name}</span>
-            {stage.note && <span className="block text-xs text-muted">{stage.note}</span>}
-          </span>
-          <span className="sr-only">{stage.status}</span>
-        </li>
-      ))}
-    </ol>
+            <span
+              aria-hidden
+              className={`w-5 text-center text-sm ${stage.status === "running" ? "animate-pulse" : ""} ${
+                stage.status === "done" ? "text-ok" : ""
+              }`}
+            >
+              {ICON[stage.status]}
+            </span>
+            <span className="flex-1">
+              <span className="block font-semibold">{stage.name}</span>
+              {stage.note && <span className="block text-xs text-muted">{stage.note}</span>}
+            </span>
+            <span className="sr-only">{stage.status}</span>
+          </li>
+        ))}
+      </ol>
+    </>
   );
 }
 
@@ -49,6 +53,6 @@ function look(stage: Stage): string {
     case "done":
       return "border-ink-line bg-surface";
     default:
-      return "border-[1.5px] border-dashed border-ink/30 text-muted";
+      return "border-slot text-muted";
   }
 }

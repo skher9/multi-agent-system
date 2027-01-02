@@ -3,6 +3,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 
+import { MobileMenu } from "@/components/mobile-menu";
 import { NavAuth } from "@/components/nav-auth";
 import { NavPill } from "@/components/ui/nav-pill";
 
@@ -53,6 +54,7 @@ export function SiteNav({ children }: { children?: ReactNode }) {
             </ul>
             <div className="ml-auto flex items-center gap-3">
               <NavAuth />
+              <MobileMenu links={PUBLIC_LINKS} />
             </div>
           </>
         )}
@@ -63,7 +65,7 @@ export function SiteNav({ children }: { children?: ReactNode }) {
 
 export function SiteFooter() {
   return (
-    <footer className="mt-auto border-t-[1.5px] border-dashed border-ink/20">
+    <footer className="mt-auto rule-t">
       <div className="mx-auto grid max-w-6xl gap-8 px-4 py-12 text-sm sm:grid-cols-[1fr_auto_auto]">
         <div>
           <Logo />

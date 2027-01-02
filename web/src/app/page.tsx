@@ -91,7 +91,7 @@ const EXCERPT: [role: string, mark: string, text: string][] = [
 function RunExcerpt() {
   return (
     <Card as="aside" tone="sky" className="p-0! sm:p-0!" aria-label="A real run, as it happened">
-      <header className="flex items-center justify-between gap-3 border-b-[1.5px] border-dashed border-ink/20 px-5 py-4">
+      <header className="flex items-center justify-between gap-3 rule-b px-5 py-4">
         <h2 className="font-display text-lg">KAN-11 · Add an FAQ page</h2>
         <Chip tone="mint">
           <span aria-hidden className="size-2 animate-pulse rounded-full bg-ink" /> live

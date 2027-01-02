@@ -9,7 +9,8 @@ import type { RunEvent } from "@/lib/runs/types";
 const QUIET_SECONDS = 20;
 
 /** What's happening right now, and how long since the last sign of life. The clock
- * ticks every second, so the page never looks frozen between events. */
+ * ticks every second, so the page never looks frozen between events. Screen readers
+ * hear only a change of step, not the clock. */
 export function NowBar({ events }: { events: RunEvent[] }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -22,19 +23,18 @@ export function NowBar({ events }: { events: RunEvent[] }) {
   const quiet = seconds >= QUIET_SECONDS;
 
   return (
-    <div
-      role="status"
-      aria-live="polite"
-      className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-2xl border-ink-line bg-sky px-4 py-3 text-sm shadow-hard-sm"
-    >
-      <span className="relative flex size-2.5">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-2xl border-ink-line bg-sky px-4 py-3 text-sm shadow-hard-sm">
+      <span aria-hidden className="relative flex size-2.5">
         <span className="absolute inline-flex size-full animate-ping rounded-full bg-ink opacity-40" />
         <span className="relative inline-flex size-2.5 rounded-full bg-ink" />
       </span>
-      <span className="font-semibold capitalize">{role}</span>
-      <span className="text-ink">{doing}</span>
+      {/* Only this is announced: a new step, not every tick of the clock */}
+      <span role="status" className="flex gap-x-3">
+        <span className="font-semibold capitalize">{role}</span>
+        <span className="text-ink">{doing}</span>
+      </span>
       {latest && <span className="truncate text-muted">· {latest}</span>}
-      <span className="ml-auto font-mono text-xs tabular-nums">
+      <span role="timer" className="ml-auto font-mono text-xs tabular-nums">
         {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")} since the last step
       </span>
       {quiet && (

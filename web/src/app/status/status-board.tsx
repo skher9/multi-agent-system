@@ -72,7 +72,7 @@ export function StatusBoard() {
 
       {state.kind === "loaded" && (
         <Card as="div" tone="sky" className="p-0! sm:p-0!">
-          <ul className="divide-y-[1.5px] divide-dashed divide-ink/20">
+          <ul className="rule-divide">
             {Object.entries(state.report.services).map(([name, service]) => (
               <li key={name} className="flex items-start justify-between gap-4 px-5 py-4">
                 <span className="font-mono">{name}</span>
