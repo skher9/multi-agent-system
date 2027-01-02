@@ -290,9 +290,10 @@ def record_event(
 
 
 def rule_key(rule: str) -> str:
-    """A rule's words, lowercased, without punctuation: "Use the shared Button." and
-    "use the shared button" are the same rule."""
-    return " ".join(re.findall(r"[a-z0-9]+", rule.lower()))
+    """A rule's words (any script), case-folded, without punctuation: "Use the shared
+    Button." and "use the shared button" are the same rule. A rule with no word
+    characters keys on itself, so it is never dropped or merged with another."""
+    return " ".join(re.findall(r"\w+", rule.casefold())) or rule.strip()
 
 
 def project_rules(factory: sessionmaker[Session], project_id: int) -> list[str]:
@@ -329,7 +330,7 @@ def save_rules(
         }
         fresh = []
         for rule, why in rules:
-            if (key := rule_key(rule)) and key not in seen:
+            if (key := rule_key(rule)) not in seen:
                 seen.add(key)
                 fresh.append((rule, why))
         if not fresh:

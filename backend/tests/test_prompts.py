@@ -7,16 +7,23 @@ import pytest
 from pydantic import BaseModel, ValidationError
 
 from agents import developer, planner, qa, reviewer
+from agents.design import Design
 from agents.developer import _review_task
 from agents.learner import learn_rules
 from agents.planner import Decision, Plan, Subtask
-from agents.reviewer import Review, _checked_review
+from agents.reviewer import Review, _checked_review, review_changes
 from agents.ticket_reader import MAX_TICKET_CHARS, _wrap
 from agents.untrusted import escape
 from orchestrator.records import rule_key
 from services.jira import JiraTicket
+from services.workspace import Workspace
 from tests.test_agent_loop import Script, call, reply
-from tests.test_reviewer import APPROVE, CHANGES, ISSUE, TRACKED
+from tests.test_developer import fake_checks  # noqa: F401  (fixture)
+from tests.test_planner import GOOD_PLAN, SPEC
+from tests.test_reviewer import APPROVE, CHANGES, ISSUE, QUOTED, TRACKED
+from tests.test_workspace import git, origin  # noqa: F401  (origin is a fixture)
+
+DESIGN = Design("https://figma.com/x", "Contact", 'frame "Contact"', [])
 
 
 @pytest.mark.parametrize("module", [developer, planner, qa, reviewer])
@@ -106,8 +113,75 @@ def test_pr_comments_cannot_close_their_block() -> None:
     [
         ("Use the shared Button.", "use the shared button"),
         ("Dates go through formatDate!", "  dates  go through   formatdate "),
+        ("Nutze den Button für Formulare.", "nutze den BUTTON für formulare"),
+        ("साझा बटन इस्तेमाल करें", "साझा बटन  इस्तेमाल करें!"),
     ],
 )
 def test_rule_key_ignores_case_punctuation_and_spacing(a: str, b: str) -> None:
     assert rule_key(a) == rule_key(b)
-    assert rule_key("Use Button") != rule_key("Use Link")
+
+
+@pytest.mark.parametrize(
+    ("a", "b"),
+    [("Use Button", "Use Link"), ("Use café", "Use caf"), ("साझा बटन", "नया बटन"), ("!!!", "???")],
+)
+def test_different_rules_keep_different_keys(a: str, b: str) -> None:
+    assert rule_key(a) and rule_key(a) != rule_key(b)
+
+
+def reviewed(origin: str, design: Design | None) -> str:  # noqa: F811
+    """The reviewer's task for a one-file change, with or without a design."""
+    with Workspace.clone(origin) as ws:
+        base = ws.head_sha()
+        ws.create_branch("agent/KAN-4")
+        (ws.path / "src/app/contact").mkdir(parents=True)
+        (ws.path / "src/app/contact/page.tsx").write_text("export const Contact = () => null\n")
+        git("add", ".", cwd=ws.path)
+        git("commit", "--quiet", "-m", "dev", cwd=ws.path)
+        script = Script(reply(call("finish", QUOTED)))
+        review_changes(
+            script.router(),
+            SPEC,
+            Plan.model_validate(GOOD_PLAN),
+            ws,
+            base,
+            agent_run_id=1,
+            dev_summary="Built it",
+            design=design,
+        )
+    return script.sent[0]["messages"][1]["content"]
+
+
+def test_the_reviewer_gets_the_requirements_and_the_design(origin: str) -> None:  # noqa: F811
+    requirements = "\n".join(f"- {r}" for r in SPEC.requirements)
+    plain = reviewed(origin, None)
+    assert f"Requirements:\n{escape(requirements)}\nAcceptance criteria:" in plain
+    assert "<design>" not in plain and "figma-design-to-code" not in plain
+    designed = reviewed(origin, DESIGN)
+    assert '<design>\nframe "Contact"\n</design>' in designed
+    assert "figma-design-to-code" in designed  # its skill is listed only with a design
+
+
+def test_the_developer_lists_the_figma_skill_only_with_a_design(
+    origin: str,  # noqa: F811
+    fake_checks: list[list[str]],  # noqa: F811
+) -> None:
+    from agents.developer import develop_ticket
+
+    tasks = []
+    for design in (None, DESIGN):
+        script = Script(
+            reply(call("load_skill", {"name": "figma-design-to-code"})),
+            reply(call("create_file", {"path": "src/x.ts", "content": "x\n"})),
+            reply(call("finish", {"summary": "done"})),
+        )
+        with Workspace.clone(origin) as ws:
+            plan = Plan.model_validate(GOOD_PLAN)
+            develop_ticket(
+                script.router(), SPEC, plan, ws, agent_run_id=1, failures=["lint"], design=design
+            )
+        tool = [m["content"] for m in script.sent[-1]["messages"] if m["role"] == "tool"][0]
+        tasks.append((script.sent[0]["messages"][1]["content"], tool))
+    (plain, refused), (designed, loaded) = tasks
+    assert "figma-design-to-code" not in plain and "no skill" in refused
+    assert "figma-design-to-code" in designed and "# Building a screen" in loaded

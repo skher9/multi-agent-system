@@ -26,7 +26,7 @@ from agents.learner import repo_rules_block
 from agents.loop import EventSink, ignore_events, run_agent
 from agents.planner import MAX_DECISIONS, Decision, Plan, Subtask
 from agents.project_context import file_blocks, given_in_full, project_context
-from agents.repo_tools import TEST_FILE, RepoTools, tool_definitions
+from agents.repo_tools import MAX_LIBRARY_READS, TEST_FILE, RepoTools, tool_definitions
 from agents.reviewer import Issue, Review
 from agents.ticket_reader import TicketSpec
 from agents.untrusted import escape
@@ -309,7 +309,7 @@ How to work:
    now; read any other file you'll import from, and the example file listed for each
    convention in the plan. Library versions may differ from what you know: load the
    matching skill from <skills> first, and open a docs page in node_modules only if the
-   skill doesn't answer it (at most 3 looks per run).
+   skill doesn't answer it (at most {MAX_LIBRARY_READS} looks per run).
 2. Make the changes with edit_file and create_file, for your subtask only.
    - Follow the plan's conventions and match the example files: structure, naming,
      styling, error handling, and data fetching.
