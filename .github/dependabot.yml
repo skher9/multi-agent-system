@@ -29,3 +29,34 @@ updates:
       interval: weekly
     cooldown:
       default-days: 14
+
+  # The starter agents copy into new repos: its vite/jsdom criticals were never bumped
+  - package-ecosystem: npm
+    directory: /templates/nextjs-starter
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    groups:
+      template-minor-and-patch:
+        update-types: [minor, patch]
+
+  # The scanners the gate runs inside the sandbox image
+  - package-ecosystem: npm
+    directory: /sandbox/quality
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    groups:
+      quality-minor-and-patch:
+        update-types: [minor, patch]
+
+  # Base images. The Playwright image must match @playwright/test in the template
+  # (tests/test_pins.py fails until both move together).
+  - package-ecosystem: docker
+    directories: [/backend, /sandbox, /sandbox/proxy]
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14

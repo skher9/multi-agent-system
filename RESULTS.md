@@ -4,10 +4,13 @@ Measured on a fixed benchmark of real tickets against a Next.js starter repo
 ([`backend/experiments`](backend/experiments)). Every number below comes from a logged run;
 where a number is from a single run, it says so.
 
-**Headline:** cost per benchmark round fell from ₹102 to ₹5.73 (−94%) while correct
-outcomes rose from 5/6 to 6/6. With the quality work added on top, 9 of 9 tickets reach a
-pull request ready to merge, and an outside model rates 8 of the 9 at 7 or more out of 10
-in every area.
+**Headline:** on the four tickets both rounds built, cost per built ticket fell from ₹12.99
+to ₹1.37 (−89%) while correct outcomes rose from 5/6 to 6/6. With the quality work added on
+top, 9 of 9 tickets reach a pull request ready to merge, and an outside model rates 8 of the
+9 at 7 or more out of 10 in every area (uncalibrated: no person has scored the same changes
+yet, see section 2).
+
+All ₹ figures convert OpenRouter's USD bills at a fixed ₹96.5 per USD (`USD_TO_INR`).
 
 ## 1. Cost: ₹102 → ₹5.73 for the same six tickets
 
@@ -25,10 +28,21 @@ A "wasted" call is one that bought nothing: re-reading an unchanged file, browsi
 docs, reading config the change doesn't touch, a shell `cat` instead of the read tool. The
 report script classifies every call ([`experiments/report.py`](backend/experiments/report.py)).
 
-Caveat: one run per setup. Model output varies between runs; repeated runs would give a
-spread, not just a point.
+The round total fell further, ₹102.26 → ₹5.73 (−94%), but half of base-1's total was
+one ticket: login-conflict ran into the ₹50 story budget (₹50.26) before it learned to stop
+at the planner (₹0.23). Without it the round fell ₹52.00 → ₹5.50 (−89%), the same as per
+built ticket (about-page, footer, heading-text, like-button: ₹51.97 → ₹5.49).
 
-## 2. Quality: graded by an outside model
+Caveat: one run per setup. Model output varies between runs; repeated runs would give a
+spread, not just a point (`experiments.bench --trials 3` now does).
+
+## 2. Quality: graded by an outside model (uncalibrated)
+
+**Uncalibrated.** No person has scored these changes yet, so the grades below show what
+the grader thinks, not that it agrees with a human. Scores bunch at 7-9: a rater that
+always says 8 would be "within a point" of it 98% of the time on this round. Calibration
+(`experiments.calibrate --sample 8 quality-3`, scored blind) needs a weighted kappa of at
+least 0.6 and agreement on "meets the bar" for 7 of 8 tickets before this label goes.
 
 Lint, tests and SonarQube said every pull request was fine: SonarQube Cloud gave all 8
 DeepSeek PRs A/A/A with 0 issues. That can't tell a 7 from a 9, so a grader from another
@@ -57,6 +71,12 @@ correctness 8.0, tests 7.1, readability 8.3, fits 7.8, robustness 7.5. The bigge
 change: health-api went from correctness 3 (a build break, below) to 9. Tests stay the
 weakest area. contact-api misses on robustness: the happy path works, but a network
 failure isn't handled and a malformed request returns 500.
+
+**Hidden acceptance tests** (no model involved): one Playwright spec per ticket, written by
+us and never shown to the agents ([`experiments/hidden`](backend/experiments/hidden)), run
+on each built branch in the local sandbox (`experiments.hidden <round>`). quality-3 passes
+9 of 9. sonar-2 passes 4 of 5: health-api fails, the same build break the grader marked
+correctness 3. Reviewer approval is reported separately by `experiments.report`.
 
 ## 3. What broke, and what fixed it
 

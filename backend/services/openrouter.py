@@ -52,6 +52,9 @@ class ChatResponse:
     # The model's own reasoning before it answered, for models that think (MiniMax M3
     # does). Already paid for; the run window shows it as the agent's thoughts.
     reasoning: str | None = None
+    # The provider OpenRouter routed the call to (e.g. "DeepInfra"): the same model can
+    # differ between providers, so the benchmark records it
+    provider: str = ""
 
 
 @dataclass(frozen=True)
@@ -114,6 +117,7 @@ def _parse_chat(data: dict[str, Any]) -> ChatResponse:
                 cost_usd=Decimal(str(usage["cost"])),
             ),
             reasoning=message.get("reasoning") or None,
+            provider=str(data.get("provider") or ""),
         )
     except (TypeError, ValueError, ArithmeticError, AttributeError) as exc:
         raise OpenRouterError(502, f"malformed response: {exc}", billed=True) from exc
@@ -128,7 +132,19 @@ class KeyUsage:
 
 
 class OpenRouterClient:
-    def __init__(self, api_key: str, transport: httpx2.BaseTransport | None = None) -> None:
+    def __init__(
+        self,
+        api_key: str,
+        transport: httpx2.BaseTransport | None = None,
+        *,
+        provider: dict[str, Any] | None = None,
+        sampling: dict[str, Any] | None = None,
+    ) -> None:
+        """provider / sampling: the benchmark only, to make rounds comparable (a fixed
+        provider order without fallbacks; temperature and seed where the model honours
+        them). Runs leave both None: any provider that supports the request."""
+        self._provider = provider or {}
+        self._sampling = sampling or {}
         self._http = httpx2.Client(
             base_url=API_URL,
             headers={"Authorization": f"Bearer {api_key}"},
@@ -169,7 +185,8 @@ class OpenRouterClient:
             "messages": messages,
             # Route only to providers that support every parameter sent (e.g. a JSON
             # schema), instead of one that silently ignores it.
-            "provider": {"require_parameters": True},
+            "provider": {"require_parameters": True, **self._provider},
+            **self._sampling,
         }
         optional = {
             "tools": tools,
@@ -214,3 +231,18 @@ class OpenRouterClient:
 
     def close(self) -> None:
         self._http.close()
+
+
+class RecordingClient(OpenRouterClient):
+    """An OpenRouterClient that notes which model and provider answered each call: the
+    benchmark records it with each round (experiments/bench.py)."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.answered: dict[str, int] = {}  # "model @ provider" -> calls
+
+    def chat(self, *args: Any, **kwargs: Any) -> ChatResponse:
+        response = super().chat(*args, **kwargs)
+        key = f"{response.model} @ {response.provider or 'unknown'}"
+        self.answered[key] = self.answered.get(key, 0) + 1
+        return response

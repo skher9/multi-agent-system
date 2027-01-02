@@ -21,7 +21,6 @@ from api.main import app
 from api.routes import me
 from db.models import Integration
 from db.models import User as UserRow
-from db.session import make_session_factory
 from orchestrator.projects import NotReadyError, credentials, ensure_user
 from orchestrator.records import ensure_feature
 from services.github import RepoAccess, RepoNotFoundError
@@ -30,7 +29,7 @@ from services.secret_box import SecretBox
 from workers.celery_app import celery_app
 
 test_db_url = get_settings().database_url_test
-pytestmark = pytest.mark.skipif(test_db_url is None, reason="DATABASE_URL_TEST not set")
+pytestmark = pytest.mark.needs_db
 client = TestClient(app)
 KEY = Fernet.generate_key().decode()
 JIRA = {
@@ -77,9 +76,10 @@ class FakeGitHub:
 
 
 @pytest.fixture
-def factory(monkeypatch: pytest.MonkeyPatch) -> Iterator[sessionmaker[Session]]:
-    assert test_db_url is not None
-    made = make_session_factory(test_db_url.get_secret_value())
+def factory(
+    db: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+) -> Iterator[sessionmaker[Session]]:
+    made = db
     app.dependency_overrides[session_factory] = lambda: made
     monkeypatch.setattr(get_settings(), "integrations_key", SecretStr(KEY))
     monkeypatch.setattr(me, "JiraClient", FakeJira)

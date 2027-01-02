@@ -1,4 +1,4 @@
-import time
+import threading
 
 import pytest
 from fastapi.testclient import TestClient
@@ -41,12 +41,16 @@ def test_one_failure_marks_report_degraded() -> None:
 
 
 def test_slow_check_times_out(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(health_module, "CHECK_TIMEOUT_SECONDS", 0.1)
+    monkeypatch.setattr(health_module, "CHECK_TIMEOUT_SECONDS", 0.05)
+    release = threading.Event()
 
     def slow_check(_: Settings) -> None:
-        time.sleep(0.5)
+        release.wait(timeout=5)  # hangs until the test has its answer
 
-    report = run_checks({"slow": slow_check}, SETTINGS)
+    try:
+        report = run_checks({"slow": slow_check}, SETTINGS)
+    finally:
+        release.set()
     assert report.services["slow"].detail == "Timed out"
 
 

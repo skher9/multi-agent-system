@@ -20,10 +20,10 @@ from agents import recordings
 from agents.code_graph import Storage, open_code_graph
 from agents.design import Design, read_design
 from agents.developer import DevResult, Risk, develop_ticket
-from agents.gate import GateResult, VerifyResult, run_gate
+from agents.gate import VerifyResult, run_gate
 from agents.learner import learn_rules
 from agents.loop import AgentLoopError, EventSink, ignore_events
-from agents.planner import Decision, Plan, plan_ticket
+from agents.planner import Decision, Plan
 from agents.qa import QaReport, qa_ticket
 from agents.quality import scan_code
 from agents.redact import redact
@@ -48,6 +48,7 @@ from orchestrator.graph import (
     build_graph,
     recount_crashed_fix,
 )
+from orchestrator.planning import plan_as_in_production
 from orchestrator.records import (
     agent_run,
     claim_feature,
@@ -61,7 +62,7 @@ from orchestrator.records import (
     save_rules,
     update_feature,
 )
-from orchestrator.routing import planner_tier, reviewer_tier
+from orchestrator.routing import reviewer_tier
 from services import logs
 from services.figma import FigmaClient, FigmaError
 from services.github import GitHubClient
@@ -182,7 +183,7 @@ def make_plan(
         ) as graph:
             design = load_design(pipeline, spec, workspace.path, Role.PLANNER, on_event)
             step(on_event, Role.PLANNER, "Reading the code to plan the change")
-            plan = plan_ticket(
+            plan = plan_as_in_production(
                 pipeline.router,
                 spec,
                 workspace,
@@ -191,7 +192,6 @@ def make_plan(
                 feedback=feedback,
                 rules=project_rules(pipeline.factory, pipeline.project_id),
                 on_event=on_event,
-                strong_reason=planner_tier(spec),
                 design=design,
             )
             return plan, graph.commit_sha
@@ -419,17 +419,20 @@ def make_verify(
                 )
             if dev.problem:
                 return VerifyResult(checks=gate.passed, problem=dev.problem)
+            # The fixer's finish runs the whole gate (check above), so its last result is
+            # the gate as it stands. Never report checks as passed that nobody saw pass.
+            if not latest[0].ok:
+                return VerifyResult(
+                    checks=latest[0].passed,
+                    problem="The fixer finished, but the final checks still fail:\n"
+                    + "\n".join(latest[0].failures),
+                )
+            gate = latest[0]
             fixer_summary = dev.summary
             workspace.commit_all(
                 f"{ticket_key}: fix the final checks\n\n{dev.summary}",
                 AGENT_AUTHOR,
                 allowed=planned(plan),
-            )
-            # The fixer's finish only passes when the whole gate does
-            gate = (
-                latest[0]
-                if latest[0].ok
-                else GateResult(passed=dict.fromkeys(gate.passed, True), failures=[])
             )
         qa = None
         notes = list(gate.notes)

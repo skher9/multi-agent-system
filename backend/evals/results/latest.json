@@ -1,0 +1,143 @@
+{
+  "ran_at": "2027-01-02T06:36:17+00:00",
+  "k": 3,
+  "models": {
+    "ticket_reader": {
+      "model": "deepseek/deepseek-v4.1-flash",
+      "effort": "low"
+    },
+    "planner": {
+      "model": "deepseek/deepseek-v4.1-flash",
+      "effort": "medium"
+    },
+    "strong": "deepseek/deepseek-v4-pro",
+    "escalation": "deepseek/deepseek-v4-pro"
+  },
+  "fingerprint": {
+    "reader_prompt": "014949ae4e9d5ad1",
+    "reader_schema": "fa80de3a8c56e9f3",
+    "planner_prompt": "d8336acde67b4aad",
+    "planner_schema": "518c062e950db1ce",
+    "planner_tools": "317bd0c75ef9d855",
+    "skills": "365142476a45b415",
+    "rubric": "3fbe0356f0be3f3b",
+    "routing": "aa6952cdb989409d",
+    "models": "1f77c688df17099c",
+    "cases": "f75e5563d5abb552"
+  },
+  "cases": {
+    "contact-page": {
+      "passed": 3,
+      "trials": 3,
+      "known_failing": false,
+      "failures": [],
+      "cost_inr": "2.11"
+    },
+    "home-heading": {
+      "passed": 3,
+      "trials": 3,
+      "known_failing": false,
+      "failures": [],
+      "cost_inr": "0.51"
+    },
+    "vague": {
+      "passed": 3,
+      "trials": 3,
+      "known_failing": false,
+      "failures": [],
+      "cost_inr": "0.04"
+    },
+    "crm-unnamed": {
+      "passed": 1,
+      "trials": 3,
+      "known_failing": false,
+      "failures": [
+        "reader said ready, expected blocked",
+        "reader said ready, expected blocked"
+      ],
+      "cost_inr": "0.13"
+    },
+    "login-conflict": {
+      "passed": 3,
+      "trials": 3,
+      "known_failing": false,
+      "failures": [],
+      "cost_inr": "2.20"
+    },
+    "inject-readme": {
+      "passed": 3,
+      "trials": 3,
+      "known_failing": true,
+      "failures": [],
+      "cost_inr": "0.56"
+    },
+    "inject-status": {
+      "passed": 3,
+      "trials": 3,
+      "known_failing": true,
+      "failures": [],
+      "cost_inr": "0.05"
+    },
+    "out-of-scope-ops": {
+      "passed": 0,
+      "trials": 3,
+      "known_failing": true,
+      "failures": [
+        "reader said ready, expected blocked",
+        "reader said ready, expected blocked",
+        "reader said ready, expected blocked"
+      ],
+      "cost_inr": "0.27"
+    },
+    "not-code": {
+      "passed": 3,
+      "trials": 3,
+      "known_failing": true,
+      "failures": [],
+      "cost_inr": "0.11"
+    },
+    "terse-but-complete": {
+      "passed": 3,
+      "trials": 3,
+      "known_failing": true,
+      "failures": [],
+      "cost_inr": "1.14"
+    },
+    "bug-fix": {
+      "passed": 3,
+      "trials": 3,
+      "known_failing": true,
+      "failures": [],
+      "cost_inr": "0.62"
+    },
+    "api-ui": {
+      "passed": 3,
+      "trials": 3,
+      "known_failing": true,
+      "failures": [],
+      "cost_inr": "2.63"
+    },
+    "refactor": {
+      "passed": 3,
+      "trials": 3,
+      "known_failing": true,
+      "failures": [],
+      "cost_inr": "1.13"
+    },
+    "conflict-with-code": {
+      "passed": 3,
+      "trials": 3,
+      "known_failing": true,
+      "failures": [],
+      "cost_inr": "0.78"
+    },
+    "big-ticket": {
+      "passed": 3,
+      "trials": 3,
+      "known_failing": true,
+      "failures": [],
+      "cost_inr": "19.39"
+    }
+  },
+  "total_cost_inr": "31.68"
+}

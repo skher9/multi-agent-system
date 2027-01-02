@@ -16,7 +16,6 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from api.config import get_settings
 from db.models import AgentRun, EventKind, Feature, Project, RunEvent, Task, User
-from db.session import make_session_factory
 from orchestrator.checkpoints import postgres_checkpointer
 from orchestrator.decisions import PlanDecision
 from orchestrator.records import (
@@ -36,15 +35,14 @@ from tests.test_ticket_reader import BLOCKED, READY
 
 test_db_url = get_settings().database_url_test
 
-pytestmark = pytest.mark.skipif(test_db_url is None, reason="DATABASE_URL_TEST not set")
+pytestmark = pytest.mark.needs_db
 
 REPO = "https://github.com/skher9/agent-playground.git"
 
 
 @pytest.fixture
-def factory() -> sessionmaker[Session]:
-    assert test_db_url is not None
-    return make_session_factory(test_db_url.get_secret_value())
+def factory(db: sessionmaker[Session]) -> sessionmaker[Session]:
+    return db
 
 
 @pytest.fixture
@@ -196,8 +194,11 @@ def test_agent_run_bookkeeping_never_fails_the_work(
         session.delete(session.get_one(AgentRun, run_id))  # the finish write will fail
 
 
-def test_record_event_never_raises(factory: sessionmaker[Session]) -> None:
+def test_record_event_never_raises(
+    factory: sessionmaker[Session], caplog: pytest.LogCaptureFixture
+) -> None:
     record_event(factory, -1, EventKind.RUN_STARTED)  # no such feature: insert fails, logged
+    assert "could not record a run_started event (feature -1)" in caplog.text
 
 
 def test_run_ticket_resumes_from_postgres_checkpoint(

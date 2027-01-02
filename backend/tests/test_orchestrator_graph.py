@@ -335,7 +335,21 @@ def test_checkpointer_saves_state_after_every_node() -> None:
     assert saved.values["outcome"] == "ready_to_merge"
     assert saved.next == ()  # nothing left to run
     # One checkpoint per step, so a crashed run could resume from any of them
-    assert len(list(graph.get_state_history(config))) >= 4
+    waiting = [state.next for state in reversed(list(graph.get_state_history(config)))]
+    assert waiting == [
+        ("__start__",),
+        ("fetch_ticket",),
+        ("read_ticket",),
+        ("plan",),
+        ("create_subtasks",),
+        ("develop",),
+        ("verify",),
+        ("open_pr",),
+        ("link_pr",),
+        ("review",),
+        ("post_review",),
+        (),
+    ]
 
 
 def test_a_crashed_run_resumes_without_redoing_finished_nodes() -> None:

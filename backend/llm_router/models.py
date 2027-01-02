@@ -36,7 +36,8 @@ MODELS: dict[Role, str] = {
     Role.LEARNER: "deepseek/deepseek-v4.1-flash",
     # The grader judges the other agents' code, so it is a strong model from a different
     # family: a model marking its own family's work shares its blind spots. Claude Opus
-    # 5.5: $4 / $20 per 1M tokens on OpenRouter (checked 2026-11-11), about ₹10 a PR.
+    # 5.5: $4 / $20 per 1M tokens on OpenRouter (checked 2026-11-11); measured ₹13.89 a PR
+    # on round quality-3.
     Role.GRADER: "anthropic/claude-opus-5.5",
 }
 # Roles that always use their own model: routing's strong model and escalation are

@@ -25,7 +25,7 @@ from tests.test_own_project import act_as, factory, test_db_url, users  # noqa: 
 from workers.celery_app import celery_app
 
 client = TestClient(app)
-pytestmark = pytest.mark.skipif(test_db_url is None, reason="DATABASE_URL_TEST not set")
+pytestmark = pytest.mark.needs_db
 
 
 @pytest.fixture

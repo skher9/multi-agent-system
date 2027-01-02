@@ -34,7 +34,9 @@ AGENT_BUDGETS_INR: dict[str, Decimal] = {
     # Every review runs on the strong model (x3 below: ₹24). On the benchmark a review of
     # a 320-line change cost ₹16; a review cut off by its cap fails the whole run.
     "reviewer": Decimal("8"),
-    "grader": Decimal("40"),  # a strong outside model: about ₹10 a PR, with room
+    # A strong outside model, experiments only (experiments/grade.py, the one place this
+    # cap is applied): measured ₹13.89 a PR on quality-3, ₹46.58 the most (sonar-2)
+    "grader": Decimal("60"),
     # QA is the longest loop (write, run, fix browser tests). It added about ₹6 a ticket on
     # the benchmark (₹7.71 with QA, ₹1.37 without); a runaway turn must not eat the rest.
     "qa": Decimal("12"),

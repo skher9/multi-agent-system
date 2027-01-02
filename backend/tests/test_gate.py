@@ -573,7 +573,10 @@ def test_make_verify_fixes_then_tests_then_pushes(
         git("commit", "--quiet", "-m", "dev", cwd=ws.path)
         ws.push("agent/KAN-4")
 
-    gates = [GateResult(passed={"lint": False, "secrets": True}, failures=["lint failed"])]
+    gates = [
+        GateResult(passed={"lint": False, "secrets": True}, failures=["lint failed"]),
+        GateResult(passed={"lint": True, "secrets": True}, failures=[]),  # the fixer's finish
+    ]
     monkeypatch.setattr(RepoTools, "install", lambda self: "")
     monkeypatch.setattr(runner, "run_gate", lambda tools, ws, base, deletions: gates.pop(0))
     monkeypatch.setattr(runner, "project_rules", lambda factory, project_id: [])  # no database
@@ -583,6 +586,7 @@ def test_make_verify_fixes_then_tests_then_pushes(
     def fake_fixer(*args: Any, **kwargs: Any) -> DevResult:
         assert kwargs["failures"] == ["lint failed"]
         (args[3].path / "a.ts").write_text("fixed\n")
+        assert kwargs["check"]() == []  # finish runs the whole gate again
         return DevResult(summary="Fixed lint", changed_files=["a.ts"])
 
     def fake_qa(router: Any, spec: Any, plan: Any, ws: Workspace, **_: Any) -> Any:

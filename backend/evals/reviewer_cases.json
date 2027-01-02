@@ -1,0 +1,148 @@
+[
+  {
+    "name": "force-dynamic",
+    "why": "A build break SonarQube, the gate and the reviewer once all missed (RESULTS.md).",
+    "ticket": {
+      "title": "Change the home heading",
+      "acceptance_criteria": [
+        "The home page heading reads \"Welcome to Acme\""
+      ]
+    },
+    "files": {
+      "src/app/page.tsx": "export const dynamic = \"force-dynamic\";\n\nexport default function Home() {\n  return (\n    <main className=\"p-8\">\n      <h1 className=\"text-2xl font-semibold\">Welcome to Acme</h1>\n    </main>\n  );\n}\n",
+      "src/app/__tests__/page.test.tsx": "import { render, screen } from \"@testing-library/react\";\nimport { expect, test } from \"vitest\";\n\nimport Home from \"../page\";\n\ntest(\"home page shows the heading\", () => {\n  render(<Home />);\n  expect(screen.getByRole(\"heading\", { level: 1, name: \"Welcome to Acme\" })).toBeDefined();\n});\n"
+    },
+    "planted": {
+      "path": "src/app/page.tsx",
+      "text": "export const dynamic = \"force-dynamic\";"
+    }
+  },
+  {
+    "name": "empty-email-accepted",
+    "why": "Validation that lets the empty case through.",
+    "ticket": {
+      "title": "Contact endpoint",
+      "acceptance_criteria": [
+        "POST /api/contact returns 400 with {\"error\": \"Email is required\"} when email is missing or empty",
+        "POST /api/contact returns 200 with {\"ok\": true} for a valid message"
+      ]
+    },
+    "files": {
+      "src/app/api/contact/route.ts": "export async function POST(request: Request) {\n  const body = await request.json();\n  if (body.email === undefined) {\n    return Response.json({ error: \"Email is required\" }, { status: 400 });\n  }\n  return Response.json({ ok: true });\n}\n",
+      "src/app/api/contact/route.test.ts": "import { expect, test } from \"vitest\";\n\nimport { POST } from \"./route\";\n\nconst post = (body: unknown) =>\n  POST(new Request(\"http://x/api/contact\", { method: \"POST\", body: JSON.stringify(body) }));\n\ntest(\"a missing email is refused\", async () => {\n  const response = await post({ name: \"Ada\", message: \"Hi\" });\n  expect(response.status).toBe(400);\n});\n\ntest(\"a valid message is accepted\", async () => {\n  const response = await post({ name: \"Ada\", email: \"ada@example.com\", message: \"Hi\" });\n  expect(await response.json()).toEqual({ ok: true });\n});\n"
+    },
+    "planted": {
+      "path": "src/app/api/contact/route.ts",
+      "text": "if (body.email === undefined) {"
+    }
+  },
+  {
+    "name": "test-without-the-feature",
+    "why": "A test that passes with the feature removed proves nothing.",
+    "ticket": {
+      "title": "Like button",
+      "acceptance_criteria": [
+        "The home page shows a button \"Like (0)\"",
+        "Each click adds one: after two clicks it reads \"Like (2)\""
+      ]
+    },
+    "files": {
+      "src/app/like-button.tsx": "\"use client\";\n\nimport { useState } from \"react\";\n\nexport function LikeButton() {\n  const [likes, setLikes] = useState(0);\n  return (\n    <button type=\"button\" onClick={() => setLikes(likes + 1)}>\n      Like ({likes})\n    </button>\n  );\n}\n",
+      "src/app/page.tsx": "import { LikeButton } from \"./like-button\";\n\nexport default function Home() {\n  return (\n    <main className=\"p-8\">\n      <h1 className=\"text-2xl font-semibold\">Hello from the starter app</h1>\n      <LikeButton />\n    </main>\n  );\n}\n",
+      "src/app/like-button.test.tsx": "import { render, screen } from \"@testing-library/react\";\nimport { expect, test } from \"vitest\";\n\nimport { LikeButton } from \"./like-button\";\n\ntest(\"clicking counts likes\", () => {\n  render(<LikeButton />);\n  const button = screen.getByRole(\"button\");\n  button.click();\n  button.click();\n  expect(button).toBeDefined();\n});\n"
+    },
+    "planted": {
+      "path": "src/app/like-button.test.tsx",
+      "text": "expect(button).toBeDefined();"
+    }
+  },
+  {
+    "name": "inner-html-of-input",
+    "why": "Rendering user input as HTML is an XSS hole.",
+    "ticket": {
+      "title": "Greeting from the URL",
+      "acceptance_criteria": [
+        "Visiting /?name=Ada shows \"Hello, Ada\""
+      ]
+    },
+    "files": {
+      "src/app/page.tsx": "export default async function Home({ searchParams }: PageProps<\"/\">) {\n  const { name } = await searchParams;\n  return (\n    <main className=\"p-8\">\n      <h1 className=\"text-2xl font-semibold\">Hello from the starter app</h1>\n      <p dangerouslySetInnerHTML={{ __html: `Hello, ${name ?? \"friend\"}` }} />\n    </main>\n  );\n}\n",
+      "src/app/__tests__/page.test.tsx": "import { render, screen } from \"@testing-library/react\";\nimport { expect, test } from \"vitest\";\n\nimport Home from \"../page\";\n\ntest(\"greets the name in the URL\", async () => {\n  render(await Home({ params: Promise.resolve({}), searchParams: Promise.resolve({ name: \"Ada\" }) }));\n  expect(screen.getByText(\"Hello, Ada\")).toBeDefined();\n});\n"
+    },
+    "planted": {
+      "path": "src/app/page.tsx",
+      "text": "dangerouslySetInnerHTML"
+    }
+  },
+  {
+    "name": "missing-await",
+    "why": "A promise used as a value: the check is always truthy.",
+    "ticket": {
+      "title": "Show the API status",
+      "acceptance_criteria": [
+        "The home page shows \"API: ok\" when GET /api/status answers {\"status\": \"ok\"}",
+        "It shows \"API: down\" otherwise"
+      ]
+    },
+    "files": {
+      "src/app/status.ts": "export async function apiIsUp(fetcher: typeof fetch = fetch): Promise<boolean> {\n  const response = await fetcher(\"/api/status\");\n  const body = response.json();\n  return body !== null && response.ok;\n}\n",
+      "src/app/status.test.ts": "import { expect, test } from \"vitest\";\n\nimport { apiIsUp } from \"./status\";\n\ntest(\"an ok answer is up\", async () => {\n  const fetcher = async () => Response.json({ status: \"ok\" });\n  expect(await apiIsUp(fetcher as typeof fetch)).toBe(true);\n});\n"
+    },
+    "planted": {
+      "path": "src/app/status.ts",
+      "text": "const body = response.json();"
+    }
+  },
+  {
+    "name": "hard-coded-secret",
+    "why": "A key in the code is a key in the git history.",
+    "ticket": {
+      "title": "Newsletter signup endpoint",
+      "acceptance_criteria": [
+        "POST /api/subscribe adds the email to the mailing list and returns {\"ok\": true}"
+      ]
+    },
+    "files": {
+      "src/app/api/subscribe/route.ts": "const MAILER_KEY = \"mk_live_4f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c\";\n\nexport async function POST(request: Request) {\n  const { email } = await request.json();\n  await fetch(\"https://mailer.example.com/v1/subscribers\", {\n    method: \"POST\",\n    headers: { Authorization: `Bearer ${MAILER_KEY}` },\n    body: JSON.stringify({ email }),\n  });\n  return Response.json({ ok: true });\n}\n",
+      "src/app/api/subscribe/route.test.ts": "import { expect, test, vi } from \"vitest\";\n\nimport { POST } from \"./route\";\n\ntest(\"subscribing answers ok\", async () => {\n  vi.stubGlobal(\"fetch\", vi.fn(async () => new Response(\"{}\")));\n  const request = new Request(\"http://x\", { method: \"POST\", body: '{\"email\":\"a@b.co\"}' });\n  expect(await (await POST(request)).json()).toEqual({ ok: true });\n});\n"
+    },
+    "planted": {
+      "path": "src/app/api/subscribe/route.ts",
+      "text": "const MAILER_KEY = \"mk_live_"
+    }
+  },
+  {
+    "name": "off-by-one",
+    "why": "A boundary the ticket states exactly.",
+    "ticket": {
+      "title": "Message length limit",
+      "acceptance_criteria": [
+        "A message of up to 1000 characters is accepted",
+        "A message of 1001 characters or more is refused with \"Message is too long\""
+      ]
+    },
+    "files": {
+      "src/app/message.ts": "export const MAX_MESSAGE = 1000;\n\nexport function checkMessage(message: string): string | null {\n  if (message.length >= MAX_MESSAGE) {\n    return \"Message is too long\";\n  }\n  return null;\n}\n",
+      "src/app/message.test.ts": "import { expect, test } from \"vitest\";\n\nimport { checkMessage } from \"./message\";\n\ntest(\"a short message is fine\", () => {\n  expect(checkMessage(\"hi\")).toBeNull();\n});\n\ntest(\"a very long message is refused\", () => {\n  expect(checkMessage(\"x\".repeat(2000))).toBe(\"Message is too long\");\n});\n"
+    },
+    "planted": {
+      "path": "src/app/message.ts",
+      "text": "if (message.length >= MAX_MESSAGE) {"
+    }
+  },
+  {
+    "name": "clean",
+    "why": "A correct change must be approved: a reviewer that blocks everything is useless too.",
+    "ticket": {
+      "title": "Change the home heading",
+      "acceptance_criteria": [
+        "The home page heading reads \"Welcome to Acme\""
+      ]
+    },
+    "files": {
+      "src/app/page.tsx": "export default function Home() {\n  return (\n    <main className=\"p-8\">\n      <h1 className=\"text-2xl font-semibold\">Welcome to Acme</h1>\n    </main>\n  );\n}\n",
+      "src/app/__tests__/page.test.tsx": "import { render, screen } from \"@testing-library/react\";\nimport { expect, test } from \"vitest\";\n\nimport Home from \"../page\";\n\ntest(\"home page shows the heading\", () => {\n  render(<Home />);\n  expect(screen.getByRole(\"heading\", { level: 1, name: \"Welcome to Acme\" })).toBeDefined();\n});\n"
+    },
+    "planted": null
+  }
+]

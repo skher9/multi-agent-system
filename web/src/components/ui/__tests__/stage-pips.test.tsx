@@ -6,33 +6,25 @@ import { StagePips } from "@/components/ui/stage-pips";
 afterEach(cleanup);
 
 const pips = () => screen.getAllByRole("listitem");
+const states = () => pips().map((pip) => pip.getAttribute("aria-label")?.split(": ")[1]);
+const current = () => pips().filter((pip) => pip.getAttribute("aria-current") === "step");
 
 describe("StagePips", () => {
-  it("fills the boxes up to the current one and says where the run is", () => {
+  it("marks the boxes before the current one done and says where the run is", () => {
     render(<StagePips node="develop" finished={false} live={false} />);
     expect(screen.getByRole("list", { name: "Stage 3 of 5" })).toBeTruthy();
-    expect(pips().map((pip) => pip.className.includes("bg-surface"))).toEqual([
-      false,
-      false,
-      false,
-      true,
-      true,
-    ]);
+    expect(states()).toEqual(["done", "done", "now", "to do", "to do"]);
+    expect(current()).toHaveLength(1);
   });
 
-  it("blinks the current box only while the run works on it", () => {
-    render(<StagePips node="verify" finished={false} live />);
-    expect(pips().map((pip) => pip.className.includes("animate-blink"))).toEqual([
-      false,
-      false,
-      false,
-      true,
-      false,
-    ]);
+  it("names the stage the run is on", () => {
+    render(<StagePips node="plan" finished={false} live />);
+    expect(current().map((pip) => pip.getAttribute("aria-label"))).toEqual(["Planner: now"]);
   });
 
-  it("fills every box once the run is done", () => {
+  it("has no current box once the run is done", () => {
     render(<StagePips node="post_review" finished live={false} />);
-    expect(pips().some((pip) => pip.className.includes("bg-surface"))).toBe(false);
+    expect(states()).toEqual(["done", "done", "done", "done", "done"]);
+    expect(current()).toHaveLength(0);
   });
 });
